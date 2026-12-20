@@ -750,3 +750,9 @@ body:has(#app.owner) .skip-workspace:focus { transform:none; }
 @media (prefers-reduced-motion:reduce) {
   .skip-workspace,.shell-menu-panel,.pc-settings-rows,.library-grid { transition:none; animation:none; }
 }
+
+/* Discreet project attribution, separate from documents and workspace data. */
+.project-credit { max-width:1100px; margin:0 auto; padding:16px 20px; font-size:.8rem; line-height:1.55; color:var(--ink); text-align:center; }
+.project-credit a,.project-credit-inline + a { text-decoration:underline; text-underline-offset:2px; }
+#app:not(.guest) + .project-credit { display:none; }
+.project-credit-inline { font-size:.85rem; margin:0 0 6px; }

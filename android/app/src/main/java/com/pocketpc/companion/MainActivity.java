@@ -98,6 +98,9 @@ public final class MainActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(status);
         content.addView(text("PocketPC opens the existing workspace in your browser, where passkeys, file transfers and cloud access are handled. This companion stores addresses only—not login keys or files.", 14, MUTED));
+        heading(content, "About PocketPC");
+        content.addView(text("PocketPC · Originally developed by danuiipro. AGPL-3.0.", 14, MUTED));
+        content.addView(action("Source and license", false, () -> openUrl("https://github.com/danuiipro/PocketPC")));
     }
 
     private int dp(int value) {

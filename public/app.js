@@ -549,6 +549,7 @@ function pcDashboard(){
       ${state.shared&&state.sync.configured?'<div class="pc-detail-actions"><button class="secondary" data-disk-capacity>PC disk space</button><button class="secondary" data-pc-copies>PC copy jobs</button></div>':''}</section>
       <section class="pc-detail-panel"><h2>Approved folders &amp; saves</h2><div id="sync-details">${syncDetails()}</div></section>
       <section class="pc-detail-panel"><h2>Returns</h2><div id="activity">${activity()}</div></section>
+      <section class="pc-detail-panel"><h2>About PocketPC</h2><p class="project-credit-inline">PocketPC · Originally developed by danuiipro.</p><a href="https://github.com/danuiipro/PocketPC" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Source and license (AGPL-3.0)</a></section>
     </div>
   </div>`;
 }

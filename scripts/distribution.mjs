@@ -10,7 +10,7 @@ import { assertNoRunningLaunches } from './launch-guard.mjs';
 
 export const sourceRoot=fileURLToPath(new URL('../',import.meta.url));
 export const packageFiles=Object.freeze([
-  'package.json','package-lock.json','README.md','SECURITY.md',
+  'package.json','package-lock.json','README.md','SECURITY.md','LICENSE','NOTICE',
   'PocketPC.cmd','Setup PocketPC.cmd','PocketPC tools.cmd','Install PocketPC.cmd','Recovery PocketPC.cmd',
   'auth-setup.ts','auth.ts','config.ts','connection-check.ts','connection-probe.ts','cloud-policy.ts','cloud-server.ts','devices.ts','file-types.ts','folder-sync.ts','listen-policy.ts',
   'maintenance.ts','network-policy.ts','network-setup.ts','passkeys.ts','pc-copies.ts','pc-admission.ts','server.ts','setup.ts','storage.ts','transfers.ts','resumable.ts','vault.ts','workspace-health.ts','workspace-recovery.ts','recovery.ts','rendezvous.ts','rendezvous-server.ts','rendezvous-client.ts','relay-transfer.ts','relay-devices.ts','relay-bridge.ts','relay-network.ts','relay-admission.ts','relay-check.ts','relay-profile.ts','relay-setup.ts',

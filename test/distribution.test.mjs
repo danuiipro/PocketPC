@@ -27,6 +27,11 @@ test('distribution verifies packages, atomically upgrades, protects data and rol
     assert(!files.some(name=>name.includes('.pocketpc')||name.includes('node_modules')||name.endsWith('.sqlite')));
     assert(packageFiles.includes('public/manifest.webmanifest'));
     assert(packageFiles.includes('docs/alpha-testing.md'));
+    for (const legal of ['LICENSE','NOTICE']) {
+      assert(packageFiles.includes(legal));
+      assert(manifest.files.some(entry=>entry.path===legal));
+      assert.equal(await readFile(join(packageDir,legal),'utf8'),await readFile(join(sourceRoot,legal),'utf8'));
+    }
     for(const internal of ['AGENTS.md','docs/project-state.md','docs/product-requirements.md','docs/alpha-readiness.md','docs/development.md','docs/security.md','SECURITY-ROADMAP.md']){
       assert(!packageFiles.includes(internal),'internal file excluded: '+internal);
       assert(!manifest.files.some(entry=>entry.path===internal),'internal file not manifested: '+internal);

@@ -150,6 +150,8 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     assert.equal(await evaluate('document.activeElement.id'),'search');
     await click('[data-shell-settings]');
     await until(()=>evaluate('document.querySelector(".dock [aria-current=page]").dataset.page==="My PC"'),'shell opens PC settings');
+    assert.equal(await evaluate('document.querySelector(".project-credit-inline").textContent.includes("Originally developed by danuiipro")'),true,'owner attribution');
+    assert.equal(await evaluate('document.querySelector(".project-credit-inline + a").rel.includes("noreferrer")'),true,'source link does not disclose workspace referrer');
     await click('.dock [data-page="Home"]');
     assert.equal(await evaluate('document.querySelector(".desktop-heading h1").textContent'),'Home PC.');
     assert.equal(await exists('.desktop-wallpaper'),true);
@@ -583,6 +585,8 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await call('Page.navigate',{url:requestUrl});
     await until(()=>exists('#request-file'),'upload-only guest page');
     assert.equal(await exists('.recipient-panel'),true);
+    assert.equal(await evaluate('document.querySelector("#app + .project-credit").textContent.includes("Originally developed by danuiipro")'),true,'recipient attribution');
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("#app + .project-credit")).display!=="none"'),true,'recipient credit visible');
     assert.equal(await evaluate('document.querySelector(".dock")===null && document.querySelectorAll(".delivery-file").length===0'),true,'request has no workspace or delivery access');
     const guestRoot=(await call('DOM.getDocument')).root;
     const guestInput=await call('DOM.querySelector',{nodeId:guestRoot.nodeId,selector:'#request-file'});

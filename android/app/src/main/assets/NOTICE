@@ -1,0 +1,11 @@
+PocketPC
+Copyright (c) 2026 danuiipro and contributors.
+
+PocketPC is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). See LICENSE.
+
+Original project: https://github.com/danuiipro/PocketPC
+Attribution: PocketPC · Originally developed by danuiipro
+
+Under AGPL-3.0 section 7(b), preserve this reasonable original author attribution in source notices or appropriate legal notices. Modified versions must not misrepresent their origin; section 7(c) permits reasonable identification of modified versions. This notice does not require an unremovable visual watermark, or grant trademark rights. Preserve all applicable third-party license notices. The bundled QR generator is under its own license in public/qrcode-generator.LICENSE.txt.
+
+If distributing a covered build or operating a qualifying modified network service, provide the corresponding source as required by the AGPL. The original source repository is linked above; for a verified build use its build receipt to identify the exact source commit. This notice is not a claim of patent protection.

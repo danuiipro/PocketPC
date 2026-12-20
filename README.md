@@ -72,4 +72,4 @@ Feature requests and redacted, reproducible bugs are welcome. Do not post privat
 
 ## Licensing
 
-PocketPC's original source is provided for review and authorized Alpha testing, without an open-source license. Third-party components retain their applicable licenses and notices, including the bundled QR generator.
+PocketPC is open source under **AGPL-3.0-only**. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for the license and original project attribution. Third-party components retain their applicable licenses, including the bundled QR generator. The application remains an early Alpha; this is not production certification.
