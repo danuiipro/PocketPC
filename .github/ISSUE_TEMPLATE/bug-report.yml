@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a reproducible Alpha bug using disposable sample data.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not use this form for security vulnerabilities, credentials, personal files or private network addresses. Follow SECURITY.md for private reporting.
+  - type: input
+    id: version
+    attributes:
+      label: PocketPC version / build
+      placeholder: 0.1.0 Alpha
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Device and environment
+      description: Windows/Android version, browser, and whether you tested as owner or recipient. Do not include private addresses.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Use disposable sample files and describe the exact steps.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include redacted screenshots only if helpful.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed credentials, capability links, private addresses and personal file contents from this report.
+          required: true

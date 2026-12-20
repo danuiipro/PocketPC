@@ -1,0 +1,17 @@
+name: Feature feedback
+description: Suggest improvements or describe a use case for PocketPC.
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Use case
+      description: What are you trying to do, and on which devices?
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: Suggested improvement
+      description: How would this make PocketPC more useful? Avoid private information.
+    validations:
+      required: true
