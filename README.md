@@ -4,9 +4,9 @@
 
 PocketPC is a Windows file companion that lets you browse approved folders, continue working with documents, and share selected files with other devices from a mobile-friendly interface. Recipients can receive files in their browser without installing PocketPC or creating an account.
 
-**0.1.0 Alpha** � Alpha testing � Windows + Android companion
+**0.1.0 Alpha** · Alpha testing · Windows + Android companion
 
-[Downloads](https://github.com/danuiipro/PocketPC/releases) � [Tester guide](docs/alpha-testing.md) � [User guide](docs/guide.md) � [Verification](https://github.com/danuiipro/PocketPC/actions/workflows/verify.yml) � [Security](SECURITY.md)
+[Download 0.1.0 Alpha](https://github.com/danuiipro/PocketPC/releases/tag/v0.1.0-alpha) · [Tester guide](docs/alpha-testing.md) · [User guide](docs/guide.md) · [Verification](https://github.com/danuiipro/PocketPC/actions/workflows/verify.yml) · [Security](SECURITY.md)
 
 ## A look at PocketPC
 
@@ -42,7 +42,7 @@ This is an early development build, **not a production service**. Alpha evaluati
 
 ## Try the Alpha
 
-Check [GitHub Releases](https://github.com/danuiipro/PocketPC/releases) for the verified Alpha downloads. On Windows, use **PocketPC-Setup-0.1.0.exe** or extract the portable ZIP and run **Install PocketPC.cmd**. Then run **Setup PocketPC.cmd** and **PocketPC.cmd** from the installed location. The unsigned installer uses the same verified portable package and installs for the current user without elevation; it does not start the workspace. Do not bypass security warnings. Use disposable sample files and keep workspace credentials private.
+Download [PocketPC 0.1.0 Alpha](https://github.com/danuiipro/PocketPC/releases/tag/v0.1.0-alpha) from GitHub Releases and use the Assets section. On Windows, use **PocketPC-Setup-0.1.0.exe** or extract the portable ZIP and run **Install PocketPC.cmd**. Then run **Setup PocketPC.cmd** and **PocketPC.cmd** from the installed location. The unsigned installer uses the same verified portable package and installs for the current user without elevation; it does not start the workspace. Do not bypass security warnings. Use disposable sample files and keep workspace credentials private.
 
 Follow the [Alpha testing guide](docs/alpha-testing.md) for Windows, optional Android and app-free browser recipient tests.
 
