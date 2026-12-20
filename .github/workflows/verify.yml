@@ -96,11 +96,29 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { $env:PATH = $priorPath }
 
+      - name: Build and verify Windows executable installer
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -LiteralPath dist -Filter '*Portable*.zip' | Select-Object -First 1
+          $version = node -p "require('./package.json').version"
+          $exe = Join-Path (Resolve-Path dist).Path "PocketPC-Setup-$version.exe"
+          & ./installer/build.ps1 -PortableZip $zip.FullName -Output $exe
+          $fixture = Join-Path $env:RUNNER_TEMP ('pocketpc setup ' + [guid]::NewGuid().ToString('N'))
+          $process = Start-Process -FilePath $exe -ArgumentList @('--destination', ('"' + $fixture + '"')) -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Installer exit: $($process.ExitCode)" }
+          foreach ($name in @('PocketPC.cmd','Setup PocketPC.cmd','active-release.json','data','runtime/node.exe')) {
+            if (!(Test-Path -LiteralPath (Join-Path $fixture $name))) { throw "Installer missing: $name" }
+          }
+          & (Join-Path $fixture 'runtime/node.exe') (Join-Path $fixture 'installed-launcher.mjs') status
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $invalid = Start-Process -FilePath $exe -ArgumentList '--invalid' -Wait -PassThru -WindowStyle Hidden
+          if ($invalid.ExitCode -ne 2) { throw 'Invalid installer argument accepted.' }
+
       - name: Generate and verify Windows release receipt
         shell: pwsh
         run: |
-          $zips = @(Get-ChildItem -LiteralPath dist -Filter '*.zip' | ForEach-Object { $_.FullName })
-          node scripts/release-receipt.mjs write windows dist @zips
+          $files = @(Get-ChildItem -LiteralPath dist -File | Where-Object { $_.Extension -in @('.zip','.exe') } | ForEach-Object { $_.FullName })
+          node scripts/release-receipt.mjs write windows dist @files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload verified Windows development packages
@@ -109,6 +127,7 @@ jobs:
           name: PocketPC-Windows
           path: |
             dist/*.zip
+            dist/*.exe
             dist/BUILD-INFO.json
             dist/SHA256SUMS.txt
           if-no-files-found: error

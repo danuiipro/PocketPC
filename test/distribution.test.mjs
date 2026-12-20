@@ -210,9 +210,12 @@ test('build receipts bind artifact names, bytes and CI build identity without in
     const windows=join(fixture,'windows'),android=join(fixture,'android');
     await mkdir(windows);await mkdir(android);
     const standard=join(windows,'PocketPC-Windows-0.1.0-a1b2c3.zip'),portable=join(windows,'PocketPC-Windows-Portable-0.1.0-123abc.zip');
-    await writeFile(standard,'standard fixture');await writeFile(portable,'portable fixture');
+    const installer=join(windows,'PocketPC-Setup-0.1.0.exe');
+    await writeFile(standard,'standard fixture');await writeFile(portable,'portable fixture');await writeFile(installer,'installer fixture');
     const identity={packageVersion:'0.1.0',sourceCommit:'a'.repeat(40),workflowRun:'1234',workflowAttempt:'1'};
-    const receipt=await createReleaseReceipt('windows',windows,[portable,standard],identity);
+    await assert.rejects(createReleaseReceipt('windows',windows,[portable,standard],identity),/require the installer/);
+    const receipt=await createReleaseReceipt('windows',windows,[portable,standard,installer],identity);
+    assert.equal(receipt.artifacts.length,3);
     assert.deepEqual(await verifyReleaseReceipt(windows,identity),receipt);
     for(const [field,value] of [['sourceCommit','b'.repeat(40)],['workflowRun','1235'],['workflowAttempt','2'],['packageVersion','0.2.0']])
       await assert.rejects(verifyReleaseReceipt(windows,{...identity,[field]:value}),new RegExp('expected '+field));
@@ -226,7 +229,7 @@ test('build receipts bind artifact names, bytes and CI build identity without in
     assert.match(wrong.stderr,/expected workflowAttempt/);
     assert.equal(receipt.sourceCommit,identity.sourceCommit);
     assert(!JSON.stringify(receipt).includes(fixture));
-    await assert.rejects(createReleaseReceipt('windows',windows,[standard,portable],identity),/exist/i);
+    await assert.rejects(createReleaseReceipt('windows',windows,[standard,portable,installer],identity),/exist/i);
     await writeFile(standard,'different bytes');await assert.rejects(verifyReleaseReceipt(windows),/checksum mismatch/);
     await writeFile(standard,'standard fixture');
     await writeFile(join(windows,'SHA256SUMS.txt'),'modified');

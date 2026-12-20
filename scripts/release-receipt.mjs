@@ -8,9 +8,11 @@ const windowsPattern=/^PocketPC-Windows-(?:Portable-)?\d+\.\d+\.\d+-[a-f0-9]{6}\
 function checkNames(platform,names,version){
   if(new Set(names.map(name=>name.toLowerCase())).size!==names.length)throw Error('Duplicate artifact filenames.');
   if(platform==='windows'){
-    if(names.length!==2||!names.every(name=>windowsPattern.test(name)&&name.includes('-'+version+'-'))||
-      names.filter(name=>name.startsWith('PocketPC-Windows-Portable-')).length!==1)
-      throw Error('Expected one source and one portable Windows ZIP.');
+    const zips=names.filter(name=>windowsPattern.test(name)&&name.includes('-'+version+'-'));
+    const installer='PocketPC-Setup-'+version+'.exe';
+    if(zips.length!==2||zips.filter(name=>name.startsWith('PocketPC-Windows-Portable-')).length!==1||
+      !(names.length===2||(names.length===3&&names.includes(installer))))
+      throw Error('Expected one source ZIP, one portable ZIP and an optional legacy-compatible installer EXE.');
   }else if(platform==='android'){
     if(names.length!==1||names[0]!=='PocketPC-Android-debug.apk')throw Error('Expected the verified Android debug APK.');
   }else throw Error('Unknown receipt platform.');
@@ -37,6 +39,7 @@ export async function createReleaseReceipt(platform,outputDirectory,artifacts,id
   const key=path=>process.platform==='win32'?path.toLowerCase():path;
   if(files.some(path=>key(dirname(path))!==key(root)))throw Error('Artifacts must be in the receipt directory.');
   const names=files.map(path=>basename(path)).sort();checkNames(platform,names,identity.packageVersion);
+  if(platform==='windows'&&names.length!==3)throw Error('New Windows receipts require the installer EXE.');
   const records=[];
   for(const name of names)records.push(await checkedRecord(root,name));
   const receipt={format:1,platform,packageVersion:identity.packageVersion,sourceCommit:identity.sourceCommit,
@@ -50,7 +53,7 @@ export async function verifyReleaseReceipt(directory,expectedIdentity){
   const root=resolve(directory),info=await lstat(join(root,receiptName));
   if(!info.isFile()||info.isSymbolicLink()||info.size>65536)throw Error('Invalid build receipt.');
   const receipt=JSON.parse(await readFile(join(root,receiptName),'utf8'));
-  if(receipt?.format!==1||!Array.isArray(receipt.artifacts)||receipt.artifacts.length>2)throw Error('Invalid build receipt.');
+  if(receipt?.format!==1||!Array.isArray(receipt.artifacts)||receipt.artifacts.length>3)throw Error('Invalid build receipt.');
   validateIdentity(receipt);
   if(expectedIdentity!==undefined){
     for(const field of ['packageVersion','sourceCommit','workflowRun','workflowAttempt'])

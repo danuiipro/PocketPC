@@ -4,9 +4,9 @@
 
 PocketPC is a Windows file companion that lets you browse approved folders, continue working with documents, and share selected files with other devices from a mobile-friendly interface. Recipients can receive files in their browser without installing PocketPC or creating an account.
 
-**0.1.0 Alpha** · Closed testing · Windows + Android companion
+**0.1.0 Alpha** � Alpha testing � Windows + Android companion
 
-[Tester guide](docs/alpha-testing.md) · [User guide](docs/guide.md) · [Verification](https://github.com/danuiipro/PocketPC/actions/workflows/verify.yml) · [Security](SECURITY.md)
+[Downloads](https://github.com/danuiipro/PocketPC/releases) � [Tester guide](docs/alpha-testing.md) � [User guide](docs/guide.md) � [Verification](https://github.com/danuiipro/PocketPC/actions/workflows/verify.yml) � [Security](SECURITY.md)
 
 ## A look at PocketPC
 
@@ -32,7 +32,7 @@ The phone is the workspace interface, not a remote-desktop video stream. The PC 
 
 ## Development status
 
-This is an early development build, **not a production service or public download release**. Closed Alpha uses trusted testers and disposable sample files.
+This is an early development build, **not a production service**. Alpha evaluation uses disposable sample files.
 
 - Live PC access, ordinary Drop and writeback require a reachable PC and an authorized network route.
 - The independent encrypted cloud library is a limited preview. Full automatic cloud synchronization, simpler cross-network pairing and PC-off workflows are planned, not shipped.
@@ -42,7 +42,7 @@ This is an early development build, **not a production service or public downloa
 
 ## Try the Alpha
 
-Trusted testers receive a verified portable Windows package from the project owner. Extract it to a new folder, run **Install PocketPC.cmd**, then **Setup PocketPC.cmd** and **PocketPC.cmd** from the installed location. Use a disposable sample folder and keep workspace credentials private.
+Check [GitHub Releases](https://github.com/danuiipro/PocketPC/releases) for the verified Alpha downloads. On Windows, use **PocketPC-Setup-0.1.0.exe** or extract the portable ZIP and run **Install PocketPC.cmd**. Then run **Setup PocketPC.cmd** and **PocketPC.cmd** from the installed location. The unsigned installer uses the same verified portable package and installs for the current user without elevation; it does not start the workspace. Do not bypass security warnings. Use disposable sample files and keep workspace credentials private.
 
 Follow the [Alpha testing guide](docs/alpha-testing.md) for Windows, optional Android and app-free browser recipient tests.
 
@@ -64,7 +64,9 @@ For isolated development verification:
 npm.cmd run verify
 ```
 
-The [GitHub Actions workflow](https://github.com/danuiipro/PocketPC/actions/workflows/verify.yml) runs syntax, backend and Chromium regression tests, dependency auditing, builds Windows packages and the Android debug APK, and verifies build receipts. Automated checks are not a substitute for real-device testing or security certification.
+To rebuild the Windows installer, first run `npm run package:windows:portable`, then run `installer/build.ps1 -PortableZip <portable-zip> -Output <new-exe>` from PowerShell. The compiler ships with Windows .NET Framework. The EXE embeds the ZIP without downloading dependencies at installation time.
+
+The [GitHub Actions workflow](https://github.com/danuiipro/PocketPC/actions/workflows/verify.yml) runs syntax, backend and Chromium regression tests, dependency auditing, builds Windows ZIPs, the executable installer and the Android debug APK, and verifies build receipts. Automated checks are not a substitute for real-device testing or security certification.
 
 ## Feedback and security
 

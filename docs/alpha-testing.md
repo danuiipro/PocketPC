@@ -1,10 +1,10 @@
-# PocketPC 0.1.0 Alpha — tester guide
+# PocketPC 0.1.0 Alpha - tester guide
 
-Welcome to the closed Alpha. You can test PocketPC as an independent workspace owner and as an external recipient. You do not need access to the private development repository.
+Welcome to the Alpha. You can test PocketPC as an independent workspace owner and as an external recipient. You do not need access to the private development repository.
 
 ## Before you start
 
-- Use the exact candidate package supplied by the project owner. Confirm the version and compare the file's SHA-256 with the independently supplied verified checksum; ask the owner if anything differs. On Windows, use `Get-FileHash -Algorithm SHA256 -LiteralPath "your-package.zip"` on the downloaded ZIP.
+- Use the exact candidate from [GitHub Releases](https://github.com/danuiipro/PocketPC/releases) or supplied by the project owner. Confirm the version and compare the file's SHA-256 with the independently supplied verified checksum; ask the owner if anything differs. On Windows, use `Get-FileHash -Algorithm SHA256 -LiteralPath "your-package.zip"` on the downloaded ZIP or EXE.
 - Use only a new disposable sample folder with text, PDF and image files. Do not use personal documents or shared PC credentials.
 - Do not disable certificate checks or device security settings. A phone connection must use a supported, authorized private route and trusted HTTPS; the development service is not publicly hosted.
 - The Android companion is a debug development build. Install only on an authorized device using its normal installation policy. It opens the workspace in a compatible browser; it is not a native file explorer.
@@ -30,7 +30,7 @@ If connection fails, confirm that the PC is running and the authorized private r
 
 ## Test your own workspace
 
-1. Extract the portable Windows ZIP into a new folder. Run **Install PocketPC.cmd** and use a separate installation location. Run **Setup PocketPC.cmd** and choose the disposable sample folder.
+1. Run **PocketPC-Setup-0.1.0.exe** (unsigned Alpha installer), or extract the portable Windows ZIP into a new folder and run **Install PocketPC.cmd**. Neither requires administrator rights. Do not bypass any device security warning. Run **Setup PocketPC.cmd** from the installed location and choose the disposable sample folder.
 2. Launch **PocketPC.cmd**, open the printed local address and check that approved files appear. Configure authentication using the supported setup, keeping credentials private.
 3. On an authorized phone connection, open the workspace with the Android companion or browser. Use **My PC > Connection** to check the address and its reachability.
 4. Test the following and record Pass, Fail or Not tested.
