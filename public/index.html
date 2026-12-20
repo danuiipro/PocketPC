@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#142a36">
+  <title>PocketPC</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <script type="module" src="/install.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-workspace" href="#workspace-content">Skip to workspace content</a>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>PocketPC</a>
+    <a class="view-link phone-link" href="/?phone=393">Phone sizes</a>
+    <a id="other-view" class="view-link" href="/receive" target="_blank" rel="noopener">Open receiver</a>
+    <div class="workspace-tools" aria-label="Workspace shortcuts">
+      <button class="shell-icon" type="button" data-shell-search aria-label="Search files" title="Search files"><span class="nav-icon icon-search" aria-hidden="true"></span></button>
+      <button class="shell-icon" type="button" data-shell-settings aria-label="My PC settings" title="My PC settings"><span class="nav-icon icon-pc" aria-hidden="true"></span></button>
+      <details class="shell-menu">
+        <summary class="shell-icon" aria-label="More workspace options" title="More options"><span class="shell-ellipsis" aria-hidden="true">···</span></summary>
+        <div class="shell-menu-panel"><a href="/receive" target="_blank" rel="noopener">Open browser receiver</a><a class="shell-preview-link" href="/?phone=393">Phone size preview</a></div>
+      </details>
+    </div>
+  </header>
+  <div id="connection-note" class="connection-note" role="status" aria-live="polite" hidden></div>
+  <main id="app"></main>
+  <noscript>PocketPC needs JavaScript to pair a receiver and transfer files.</noscript>
+  <dialog id="document-viewer" aria-labelledby="reader-title"></dialog>
+  <dialog id="dialog"></dialog>
+  <div id="status" role="status" aria-live="polite"></div>
+</body>
+</html>

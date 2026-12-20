@@ -1,0 +1,74 @@
+// PocketPC managed installer v1
+import { readFile,writeFile } from 'node:fs/promises';
+import { join,resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { createInterface } from 'node:readline/promises';
+import { ordinaryDirectory,optionalFile,readState,writeState,releaseDirectory,withInstallLock } from './install-state.mjs';
+import { verifyPackage } from './package-integrity.mjs';
+
+export async function rollbackRelease(root){
+  return withInstallLock(root,async()=>{
+    const state=await readState(root);
+    if(!state?.previous)throw Error('No previous verified release is available.');
+    const current=await releaseDirectory(root,state.active);
+    if(await optionalFile(join(current,'started.marker')))throw Error('Rollback refused: this release has already been launched. Restore a compatible data backup before manually restoring an older version.');
+    const previous=await releaseDirectory(root,state.previous);
+    await verifyPackage(previous);
+    await writeState(root,state.previous,null);
+    return previous;
+  });
+}
+const tools=Object.freeze({
+  '1':'setup.ts','2':'devices.ts','3':'auth-setup.ts','4':'network-setup.ts','5':'connection-check.ts','6':'maintenance.ts'
+});
+async function selectTool(){
+  const rl=createInterface({input:process.stdin,output:process.stdout});
+  try{
+    console.log('PocketPC tools\n1. Configure workspace\n2. Manage devices\n3. Manage authentication\n4. Configure private network\n5. Check connection\n6. Compact database\n7. Live connection probe\n0. Exit');
+    const choice=(await rl.question('Choose an option: ')).trim();
+    if(choice==='0')return null;
+    if(choice==='7')return ['connection-check.ts','--probe'];
+    if(!Object.hasOwn(tools,choice))throw Error('Invalid selection.');
+    return [tools[choice]];
+  }finally{rl.close()}
+}
+function runNode(executable,args,cwd,env){
+  const result=spawnSync(executable,args,{cwd,env,stdio:'inherit'});
+  if(result.error)throw result.error;
+  return result.status??1;
+}
+export async function dispatch(root,action,run=runNode,choose=selectTool){
+  if(action==='rollback'){
+    const rl=createInterface({input:process.stdin,output:process.stdout});
+    try{if((await rl.question('Rollback to the previous verified release before first launch? [y/N]: ')).trim().toLowerCase()!=='y')return 0}
+    finally{rl.close()}
+    console.log('Restored previous release: '+await rollbackRelease(root));return 0;
+  }
+  if(!['start','setup','tools'].includes(action))throw Error('Invalid PocketPC launcher action.');
+  const data=join(root,'data');
+  await ordinaryDirectory(data);
+  const selection=await withInstallLock(root,async()=>{
+    const state=await readState(root);
+    if(!state)throw Error('PocketPC installation is incomplete. Run Install PocketPC.cmd again.');
+    const release=await releaseDirectory(root,state.active);
+    const runtime=join(release,'runtime','node.exe');
+    const executable=await optionalFile(runtime)?runtime:process.execPath;
+    for(const file of ['server.ts','setup.ts','package.json'])if(!await optionalFile(join(release,file)))throw Error('Installed release is incomplete.');
+    const marker=join(release,'started.marker');
+    // Mark before any release code may open or migrate the shared data database.
+    if(!await optionalFile(marker))await writeFile(marker,new Date().toISOString()+'\n',{flag:'wx'});
+    return {release,executable};
+  });
+  const env={...process.env,POCKETPC_CONFIG:join(data,'config.json'),POCKETPC_DB:join(data,'state.sqlite'),POCKETPC_AUTH_DB:join(data,'auth.sqlite')};
+  const invoke=args=>run(selection.executable,args,selection.release,env);
+  if(action==='setup')return invoke(['setup.ts']);
+  if(action==='tools'){const args=await choose();return args?invoke(args):0}
+  if(!await optionalFile(env.POCKETPC_CONFIG)){
+    const status=await invoke(['setup.ts']);
+    if(status!==0||!await optionalFile(env.POCKETPC_CONFIG))return status||1;
+  }
+  return invoke(['server.ts']);
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))
+  dispatch(fileURLToPath(new URL('./',import.meta.url)),process.argv[2]).then(code=>{process.exitCode=code}).catch(error=>{console.error(error.message);process.exitCode=1});

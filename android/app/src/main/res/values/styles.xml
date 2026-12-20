@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">PocketPC</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#262924</item>
+        <item name="android:colorAccent">#CCED9C</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#262924</item>
+        <item name="android:navigationBarColor">#262924</item>
+    </style>
+</resources>

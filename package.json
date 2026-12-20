@@ -1,0 +1,33 @@
+{
+  "name": "pocketpc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.ts",
+    "setup": "node setup.ts",
+    "devices": "node devices.ts",
+    "auth": "node auth-setup.ts",
+    "network": "node network-setup.ts",
+    "compact": "node maintenance.ts",
+    "test": "node test/verify.mjs backend",
+    "test:ui": "node test/verify.mjs browser",
+    "verify": "node test/verify.mjs all",
+    "test:syntax": "node test/verify.mjs syntax",
+    "connection": "node connection-check.ts",
+    "doctor": "node connection-check.ts --doctor",
+    "recovery": "node recovery.ts",
+    "package:windows": "node scripts/distribution.mjs package",
+    "cloud": "node cloud-server.ts",
+    "rendezvous": "node rendezvous-server.ts",
+    "relay:check": "node relay-check.ts",
+    "relay:setup": "node relay-setup.ts",
+    "package:windows:portable": "node scripts/distribution.mjs package --portable"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "14.2.0"
+  }
+}

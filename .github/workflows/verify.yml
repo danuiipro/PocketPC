@@ -1,0 +1,168 @@
+name: PocketPC verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Validate syntax, backend and real browser
+        run: npm run verify
+      - name: Audit dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Build and smoke-test Windows distribution
+        shell: pwsh
+        run: |
+          npm run package:windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Get-ChildItem -LiteralPath dist -Filter '*.zip' | Select-Object -First 1
+          if (!$zip) { throw 'Distribution ZIP missing.' }
+          $fixture = Join-Path $env:RUNNER_TEMP ('pocketpc-install-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $fixture
+          $source = Join-Path $fixture $zip.BaseName
+          $destination = Join-Path $fixture 'installed'
+          node (Join-Path $source 'scripts/distribution.mjs') install --destination $destination
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in @('PocketPC.cmd','Setup PocketPC.cmd','PocketPC tools.cmd','Recovery PocketPC.cmd','PocketPC status.cmd','data')) {
+            if (!(Test-Path -LiteralPath (Join-Path $destination $name))) { throw "Missing installed item: $name" }
+          }
+          node (Join-Path $destination 'installed-launcher.mjs') status
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $release = Get-ChildItem -LiteralPath (Join-Path $destination 'releases') -Directory | Select-Object -First 1
+          Push-Location $release.FullName
+          try {
+            node --input-type=module -e "await import('@simplewebauthn/server')"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npm run test:syntax
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+
+      - name: Build and verify portable Windows package
+        shell: pwsh
+        run: |
+          $node = (Get-Command node.exe).Source
+          $license = Join-Path (Split-Path $node) 'LICENSE'
+          if (!(Test-Path -LiteralPath $license)) {
+            $version = node -p "process.version"
+            $license = Join-Path $env:RUNNER_TEMP 'node-runtime-LICENSE'
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/nodejs/node/$version/LICENSE" -OutFile $license
+          }
+          $env:POCKETPC_NODE_LICENSE = $license
+          npm run package:windows:portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Get-ChildItem -LiteralPath dist -Filter '*Portable*.zip' | Select-Object -First 1
+          if (!$zip) { throw 'Portable ZIP missing.' }
+          $fixture = Join-Path $env:RUNNER_TEMP ('pocketpc-portable-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $fixture
+          $source = Join-Path $fixture $zip.BaseName
+          $destination = Join-Path $fixture 'installed'
+          $runtime = Join-Path $source 'runtime/node.exe'
+          $priorPath = $env:PATH
+          $env:npm_config_offline = 'true'
+          try {
+            # Prove the package can install with its own runtime, not system Node/npm.
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            & $runtime (Join-Path $source 'scripts/distribution.mjs') install --destination $destination
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $release = Get-Content -LiteralPath (Join-Path $destination 'active-release.json') -Raw | ConvertFrom-Json
+            $releasePath = Join-Path (Join-Path $destination 'releases') $release.active
+            Push-Location $releasePath
+            try {
+              & (Join-Path $releasePath 'runtime/node.exe') --input-type=module -e "await import('@simplewebauthn/server')"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally { Pop-Location }
+            & (Join-Path $destination 'runtime/node.exe') (Join-Path $destination 'installed-launcher.mjs') status
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            '0' | & (Join-Path $destination 'runtime/node.exe') (Join-Path $destination 'installed-launcher.mjs') tools
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { $env:PATH = $priorPath }
+
+      - name: Generate and verify Windows release receipt
+        shell: pwsh
+        run: |
+          $zips = @(Get-ChildItem -LiteralPath dist -Filter '*.zip' | ForEach-Object { $_.FullName })
+          node scripts/release-receipt.mjs write windows dist @zips
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload verified Windows development packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketPC-Windows
+          path: |
+            dist/*.zip
+            dist/BUILD-INFO.json
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  verify-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Provision Android SDK command-line tools
+        uses: android-actions/setup-android@v4.0.4
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Verify Android endpoint policy
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pocketpc-java-tests"
+          javac -d "$RUNNER_TEMP/pocketpc-java-tests" android/app/src/main/java/com/pocketpc/companion/EndpointPolicy.java android/host-tests/EndpointPolicyTest.java
+          java -cp "$RUNNER_TEMP/pocketpc-java-tests" EndpointPolicyTest
+      - name: Install Android SDK components and build APK
+        shell: bash
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          gradle --no-daemon -p android :app:lintDebug :app:assembleDebug
+      - name: Verify debug APK signature and application identity
+        shell: bash
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "package: name='com.pocketpc.companion'"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Generate and verify Android release receipt
+        shell: bash
+        run: |
+          mkdir -p dist/android
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/android/PocketPC-Android-debug.apk
+          node scripts/release-receipt.mjs write android dist/android dist/android/PocketPC-Android-debug.apk
+      - name: Upload Android development APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketPC-Android-debug
+          path: |
+            dist/android/PocketPC-Android-debug.apk
+            dist/android/BUILD-INFO.json
+            dist/android/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

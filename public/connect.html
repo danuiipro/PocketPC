@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#262924">
+  <title>PocketPC — Connection check</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/connect.js"></script>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/"><span class="mark" aria-hidden="true"></span>PocketPC</a><a class="view-link" href="/">Sign in</a></header>
+  <main class="guest connection-workspace">
+    <section class="receive-panel">
+      <h1>Connection check</h1>
+      <p>Check whether this device can reach your PC without signing in or sending a workspace key.</p>
+      <div id="connection-result" role="status" aria-live="polite">Checking the endpoint…</div>
+      <label for="workspace-address">Workspace address</label>
+      <input id="workspace-address" readonly>
+      <div class="actions"><button class="secondary" id="check-again">Check again</button><button class="secondary" id="copy-address">Copy address</button><a class="primary" href="/">Sign in</a></div>
+      <p class="muted">This check only describes the current device and network. If your browser reports a certificate error, stop and fix certificate trust first. PocketPC does not open router ports or establish a private network.</p>
+    </section>
+  </main>
+</body>
+</html>
