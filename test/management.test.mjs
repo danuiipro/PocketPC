@@ -8,6 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { AuthStore } from '../auth.ts';
+import { Storage } from '../storage.ts';
+import { accessScope } from '../network-policy.ts';
+import { copyPackage, installPackage, sourceRoot } from '../scripts/distribution.mjs';
+import { dispatch } from '../scripts/installed-launcher.mjs';
 
 test('local device enrollment, selective sync and safe cache clearing survive restarts', async () => {
   const directory = await fixtureDirectory('pocketpc-management-');
@@ -142,5 +147,202 @@ test('local device enrollment, selective sync and safe cache clearing survive re
     await stop();
     const cleanup = relative(resolve(tmpdir()), resolve(directory));
     if (/^pocketpc-management-[^\\/]+$/.test(cleanup)) await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const deviceTool = fileURLToPath(new URL('../devices.ts', import.meta.url));
+const toolKey = 'device_tool_workspace_key_1234567890';
+// Every child and server below uses only paths inside its own fixture directory.
+function toolEnv(directory, extra = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('POCKETPC_') && name !== 'PORT'));
+  return { ...env, POCKETPC_CONFIG: join(directory, 'config.json'), POCKETPC_DB: join(directory, 'state.sqlite'),
+    POCKETPC_AUTH_DB: join(directory, 'auth.sqlite'), ...extra };
+}
+const runTool = (env, args = [], input = '') => spawnSync(process.execPath, [deviceTool, ...args], { env, input, encoding: 'utf8', timeout: 20000 });
+const sessionIds = output => [...output.matchAll(/^ +ID (\S+)/gm)].map(match => match[1]);
+async function removeFixture(directory) {
+  const rel = relative(resolve(tmpdir()), resolve(directory));
+  if (/^pocketpc-devices-[^\\/]+$/.test(rel)) await rm(directory, { recursive: true, force: true });
+}
+
+test('device tool lists and revokes in every sign-in mode without changing when approval applies', async () => {
+  const directory = await fixtureDirectory('pocketpc-devices-');
+  const port = await fixturePort();
+  const origin = 'http://127.0.0.1:' + port;
+  const secret = Buffer.from('12345678901234567890');
+  const env = toolEnv(directory, { PORT: String(port), POCKETPC_HOST: '127.0.0.1', POCKETPC_WORKSPACE_KEY: toolKey,
+    POCKETPC_SYNC_DIR: '', POCKETPC_SYNC_DIRS: '', POCKETPC_DEVICE_APPROVAL: '0' });
+  const previous = { ...process.env };
+  let server, version = 0;
+  async function start() {
+    for (const name of Object.keys(process.env)) if (name.startsWith('POCKETPC_') || name === 'PORT') delete process.env[name];
+    Object.assign(process.env, env);
+    ({ server } = await import('../server.ts?devices=' + ++version));
+    if (!server.listening) await once(server, 'listening');
+  }
+  async function stop() {
+    if (!server) return;
+    await new Promise(resolve => server.close(resolve));
+    server = undefined;
+  }
+  async function call(path, credential, status, method = 'GET', headers = {}) {
+    const response = await fetch(origin + '/api/' + path, { method, headers: { Connection: 'close', Authorization: 'Bearer ' + credential, ...headers } });
+    assert.equal(response.status, status, path);
+    return response.json();
+  }
+  function listedSession() {
+    const listed = runTool(env, ['list']);
+    assert.equal(listed.status, 0, listed.stderr);
+    const ids = sessionIds(listed.stdout);
+    assert.equal(ids.length, 1, listed.stdout);
+    return ids[0];
+  }
+  function revokeListed() {
+    const id = listedSession();
+    const revoked = runTool(env, ['revoke', id]);
+    assert.equal(revoked.status, 0, revoked.stderr);
+    assert.notEqual(runTool(env, ['revoke', id]).status, 0, 'a second revoke reports the missing session');
+    return revoked.stdout;
+  }
+  try {
+    // Workspace key only.
+    await start();
+    const keyToken = (await call('owner', toolKey, 201, 'POST')).token;
+    await call('files', keyToken, 200);
+    const refused = runTool(env, ['approve', '123456']);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /approval is off/);
+    // Closing the input or answering anything but y changes nothing.
+    assert.equal(runTool(env, [], '4\n1\n').status, 0);
+    assert.match(runTool(env, [], '4\n1\nn\n0\n').stdout, /Nothing changed/);
+    await call('files', keyToken, 200);
+    assert.match(runTool(env, [], '4\n1\ny\n0\n').stdout, /Session revoked/);
+    await call('files', keyToken, 401);
+    await stop();
+
+    // Local approval.
+    env.POCKETPC_DEVICE_APPROVAL = '1';
+    await start();
+    const pending = await call('owner', toolKey, 202, 'POST');
+    assert(runTool(env, ['list']).stdout.includes(pending.code));
+    assert.match(runTool(env, [], '2\n' + pending.code + '\n\n0\n').stdout, /Nothing changed/);
+    await call('files', pending.token, 401);
+    assert.match(runTool(env, [], '2\n' + pending.code + '\ny\n0\n').stdout, /Device approved/);
+    await call('files', pending.token, 200);
+    const denied = await call('owner', toolKey, 202, 'POST');
+    assert.match(runTool(env, [], '3\n' + denied.code + '\ny\n0\n').stdout, /Request denied/);
+    await call('enrollment', denied.token, 404);
+    const expired = await call('owner', toolKey, 202, 'POST');
+    const database = new DatabaseSync(env.POCKETPC_DB);
+    database.prepare('UPDATE sessions SET expires = 1 WHERE approvalCode = ?').run(expired.code);
+    database.close();
+    assert(!runTool(env, ['list']).stdout.includes(expired.code));
+    for (const action of ['approve', 'deny']) {
+      const result = runTool(env, [action, expired.code]);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /No matching unexpired request/);
+    }
+    await call('files', expired.token, 401);
+    assert.match(revokeListed(), /new local approval/);
+    await call('files', pending.token, 401);
+    await call('enrollment', pending.token, 404);
+    await stop();
+
+    // Authenticator.
+    const codes = AuthStore.provision(env.POCKETPC_AUTH_DB, secret, 0);
+    await start();
+    const authToken = (await call('owner', toolKey, 201, 'POST', { 'X-PocketPC-Code': codes[0] })).token;
+    await call('files', authToken, 200);
+    const unused = runTool(env, ['approve', '123456']);
+    assert.notEqual(unused.status, 0);
+    assert.match(unused.stderr, /Authenticator sign-in is enabled/);
+    assert.match(revokeListed(), /passkey/);
+    await call('files', authToken, 401);
+    const oldToken = (await call('owner', toolKey, 201, 'POST', { 'X-PocketPC-Code': codes[1] })).token;
+    const oldId = listedSession();
+    await stop();
+
+    // A rotated authenticator changes the scope; sessions of the old generation are not selected.
+    AuthStore.provision(env.POCKETPC_AUTH_DB, secret, 0);
+    assert.deepEqual(sessionIds(runTool(env, ['list']).stdout), []);
+    assert.notEqual(runTool(env, ['revoke', oldId]).status, 0);
+    await start();
+    await call('files', oldToken, 401);
+    await stop();
+
+    // A lost authenticator database must not fall back to another mode.
+    await rm(env.POCKETPC_AUTH_DB);
+    const missing = runTool(env, ['list']);
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /Authenticator database is missing/);
+  } finally {
+    await stop();
+    for (const name of Object.keys(process.env)) if (!(name in previous)) delete process.env[name];
+    Object.assign(process.env, previous);
+    await removeFixture(directory);
+  }
+});
+
+test('device tool follows the private remote policy and hides idle or retired sessions', async () => {
+  const directory = await fixtureDirectory('pocketpc-devices-');
+  const env = toolEnv(directory);
+  const host = '100.64.0.1', peer = '100.64.0.2';
+  const config = { port: 4190, host, workspaceKey: toolKey, directories: [], writeback: false, privateNetwork: true,
+    approvedPeers: [peer], tlsCert: 'unused.pem', tlsKey: 'unused.key', tlsName: 'PC.example' };
+  try {
+    await writeFile(env.POCKETPC_CONFIG, JSON.stringify(config));
+    AuthStore.provision(env.POCKETPC_AUTH_DB, Buffer.from('12345678901234567890'), 0);
+    const auth = new AuthStore(env.POCKETPC_AUTH_DB);
+    const { scope } = accessScope(toolKey, auth.generation, { endpoint: 'https://pc.example:4190', policy: { host, peers: [peer] } });
+    auth.close();
+    const storage = new Storage(env.POCKETPC_DB, new Map());
+    const token = storage.createSession(scope, true, 'Remote phone', true, null, 'owner', peer);
+    assert.match(runTool(env, ['list']).stdout, /Remote phone/);
+    await writeFile(env.POCKETPC_CONFIG, JSON.stringify({ ...config, approvedPeers: [peer, '100.64.0.3'] }));
+    assert.deepEqual(sessionIds(runTool(env, ['list']).stdout), []);
+    await writeFile(env.POCKETPC_CONFIG, JSON.stringify(config));
+    storage.db.prepare('UPDATE sessions SET lastSeen = 1').run();
+    assert.deepEqual(sessionIds(runTool(env, ['list']).stdout), []);
+    assert.equal(storage.owner(token, scope, true, peer), undefined);
+    storage.close();
+  } finally { await removeFixture(directory); }
+});
+
+test('installed tools menu manages devices in the installed data directory', { timeout: 60000 }, async () => {
+  const directory = await fixtureDirectory('pocketpc-devices-');
+  const source = join(directory, 'package'), destination = join(directory, 'installed');
+  const previous = process.env.POCKETPC_DB;
+  try {
+    await copyPackage(sourceRoot, source);
+    await installPackage(source, destination, async () => {});
+    const data = join(destination, 'data');
+    await writeFile(join(data, 'config.json'), JSON.stringify({ port: 4190, host: '127.0.0.1', workspaceKey: toolKey,
+      directories: [], writeback: false, deviceApproval: true }));
+    const storage = new Storage(join(data, 'state.sqlite'), new Map());
+    const { scope } = accessScope(toolKey, undefined);
+    const enrollment = storage.requestEnrollment(scope, 'Installed phone');
+    storage.close();
+    // Stale source-checkout overrides must not redirect the installed tool.
+    process.env.POCKETPC_DB = join(directory, 'elsewhere.sqlite');
+    let output;
+    const menu = input => dispatch(destination, 'tools', (executable, args, cwd, env) => {
+      assert.deepEqual(args, ['devices.ts']);
+      assert.equal(env.POCKETPC_DB, join(data, 'state.sqlite'));
+      const result = spawnSync(executable, args, { cwd, env, input, encoding: 'utf8', timeout: 20000 });
+      output = result.stdout + result.stderr;
+      return result.status;
+    }, async () => ['devices.ts']);
+    assert.equal(await menu('1\n2\n' + enrollment.code + '\ny\n1\n0\n'), 0, output);
+    assert.match(output, /Installed phone/);
+    assert.match(output, /Device approved/);
+    assert.equal(sessionIds(output).length, 1);
+    assert.equal(await menu('4\n1\ny\n0\n'), 0, output);
+    assert.match(output, /Session revoked/);
+    const after = new Storage(join(data, 'state.sqlite'), new Map());
+    assert.equal(after.enrollment(enrollment.token, scope), null);
+    after.close();
+  } finally {
+    if (previous === undefined) delete process.env.POCKETPC_DB; else process.env.POCKETPC_DB = previous;
+    await removeFixture(directory);
   }
 });

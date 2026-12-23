@@ -224,8 +224,8 @@ function clearEnrollment() {
 
 function renderEnrollment(code) {
   app.className = 'guest';
-  app.innerHTML = '<section class="receive-panel"><h1>Approve this device</h1><p>On your PC, open a second terminal in the PocketPC project folder. Run:</p>' +
-    '<code class="approval-command">npm.cmd run devices -- approve ' + escape(code || 'CODE') + '</code><p>Compare the code on your phone before approving.</p>' +
+  app.innerHTML = '<section class="receive-panel"><h1>Approve this device</h1><p>On your PC, open <strong>PocketPC tools</strong> and choose <strong>Manage devices</strong>. PocketPC can keep running.</p>' +
+    '<p>Approve only the request whose code matches the one below.</p>' +
     '<output class="code">' + escape(code || '…') + '</output><p id="approval-status" role="status">Waiting for your PC approval…</p><button class="secondary" data-cancel-enrollment>Cancel request</button></section>';
 }
 

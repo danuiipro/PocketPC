@@ -11,7 +11,7 @@ import type { Passkeys } from './passkeys.ts';
 import { Vault, VaultError } from './vault.ts';
 import { ResumableUploads, UploadError, readChunk } from './resumable.ts';
 import { PcCopies, CopyError } from './pc-copies.ts';
-import { remoteSessionScope, remotePeer, remoteIdleMinutes, remoteLifetimeMinutes } from './network-policy.ts';
+import { accessScope, remotePeer, remoteIdleMinutes, remoteLifetimeMinutes } from './network-policy.ts';
 import type { ConnectionProfile,RemotePolicy } from './network-policy.ts';
 import { RelayBridgeError } from './relay-bridge.ts';
 import type { RelayBridge } from './relay-bridge.ts';
@@ -125,10 +125,8 @@ async function readUpload(req: IncomingMessage, url: URL, folder: string): Promi
 }
 
 export function createTransferApi(db: Storage, workspaceKey: string | undefined, folderSync?: FolderWorkspace, deviceApproval = false, auth?: AuthStore, passkeys?: Passkeys, vault?: Vault, pcCopies?: PcCopies, connection?: ConnectionProfile,remotePolicy?:RemotePolicy,relay?:RelayBridge) {
-  const keyHash = workspaceKey ? hash(workspaceKey) : 'local';
-  const baseScope = auth ? hash(keyHash + ':' + auth.generation) : keyHash;
   if(connection?.mode==='private-remote'&&(!remotePolicy||!auth))throw Error('Private remote session policy is required.');
-  const scope=remotePolicy?remoteSessionScope(baseScope,connection!.endpoint,remotePolicy):baseScope;
+  const {keyHash,baseScope,scope}=accessScope(workspaceKey,auth?.generation,remotePolicy?{endpoint:connection!.endpoint,policy:remotePolicy}:undefined);
   db.activateRemoteScope(remotePolicy?scope:undefined);
   const approvalRequired = deviceApproval || Boolean(auth);
   let pairAttempts = 0;

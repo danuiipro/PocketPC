@@ -3,7 +3,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { validateCertificate, approvedPeers, peerAllowed, connectionProfile } from './network-policy.ts';
+import { validateCertificate, accessSettings, peerAllowed, connectionProfile } from './network-policy.ts';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { isIP } from 'node:net';
@@ -12,7 +12,7 @@ import { PcAdmission } from './pc-admission.ts';
 import { listenWithRetry,bindFailure } from './listen-policy.ts';
 import { Storage } from './storage.ts';
 import { FolderWorkspace, configuredFolders } from './folder-sync.ts';
-import { readConfig, privateIpv4, overlayIpv4 } from './config.ts';
+import { readConfig, privateIpv4 } from './config.ts';
 import { AuthStore, authPath } from './auth.ts';
 import { Passkeys } from './passkeys.ts';
 import { Vault } from './vault.ts';
@@ -23,16 +23,11 @@ import { relayEnvironmentPresent,relayProfilePath } from './relay-profile.ts';
 
 const config = readConfig();
 const syncOrigin=process.env.POCKETPC_CLOUD_ORIGIN?cloudOrigin(process.env.POCKETPC_CLOUD_ORIGIN):'';
-const port = Number(process.env.PORT || config?.port || 4173);
-const host = (process.env.POCKETPC_HOST ?? config?.host) || '127.0.0.1';
-const workspaceKey = (process.env.POCKETPC_WORKSPACE_KEY ?? config?.workspaceKey) || undefined;
+const { port, host, workspaceKey, deviceApproval, tlsCert, tlsKey, tlsName, remoteMode, peers } = accessSettings(config, process.env);
 const authConfigured = existsSync(authPath());
 let relay:Awaited<ReturnType<typeof configuredRelayBridge>>;
 try{relay=await configuredRelayBridge(process.env,authConfigured,relayProfilePath());}
 catch(error){if(relayEnvironmentPresent(process.env))throw error;console.error('Saved relay configuration unavailable; relay disabled. Use the local relay setup tool.');}
-const tlsCert = process.env.POCKETPC_TLS_CERT ?? config?.tlsCert;
-const tlsKey = process.env.POCKETPC_TLS_KEY ?? config?.tlsKey;
-const tlsName = (process.env.POCKETPC_TLS_NAME ?? config?.tlsName)?.toLowerCase();
 const privateNetwork = process.env.POCKETPC_PRIVATE_NETWORK !== undefined ? process.env.POCKETPC_PRIVATE_NETWORK === '1' : Boolean(config?.privateNetwork);
 if (Boolean(tlsCert) !== Boolean(tlsKey)) throw new Error('Set both POCKETPC_TLS_CERT and POCKETPC_TLS_KEY.');
 const tls = tlsCert && tlsKey ? { cert: await readFile(tlsCert), key: await readFile(tlsKey), minVersion: 'TLSv1.2' as const } : undefined;
@@ -40,7 +35,6 @@ const certificate=tls?validateCertificate(tls.cert,tls.key,tlsName||host):undefi
 const scheme = tls ? 'https' : 'http';
 if (authConfigured && (!workspaceKey || (host !== '127.0.0.1' && !tls))) throw new Error('Authenticator mode requires a workspace key and trusted HTTPS for network access. Use localhost for local testing.');
 if (tlsName && (!tls || !/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(tlsName))) throw new Error('TLS name must be a DNS hostname used by your trusted certificate.');
-const deviceApproval = process.env.POCKETPC_DEVICE_APPROVAL !== undefined ? process.env.POCKETPC_DEVICE_APPROVAL === '1' : Boolean(config?.deviceApproval);
 const envFolders = process.env.POCKETPC_SYNC_DIR !== undefined || process.env.POCKETPC_SYNC_DIRS !== undefined;
 const syncDirectories = envFolders ? configuredFolders(process.env.POCKETPC_SYNC_DIR, process.env.POCKETPC_SYNC_DIRS) : configuredFolders(undefined, config?.directories.join(';'));
 const writeback = process.env.POCKETPC_WRITEBACK !== undefined ? process.env.POCKETPC_WRITEBACK === '1' : Boolean(config?.writeback);
@@ -49,8 +43,6 @@ const liveBrowse = process.env.POCKETPC_LIVE_BROWSE !== undefined ? process.env.
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 const storedReadOnly = configuredFolders(undefined, config?.readOnlyDirectories?.join(';')).filter(dir => syncDirectories.some(root => samePath(dir, root)));
 const readOnlyDirectories = process.env.POCKETPC_READONLY_DIRS !== undefined ? configuredFolders(undefined, process.env.POCKETPC_READONLY_DIRS) : storedReadOnly;
-const remoteMode=overlayIpv4(host);
-const peers=approvedPeers(process.env.POCKETPC_APPROVED_PEERS!==undefined?process.env.POCKETPC_APPROVED_PEERS.split(',').map(v=>v.trim()).filter(Boolean):config?.approvedPeers??[]);
 if(remoteMode && (!privateNetwork || !authConfigured || !tls || !peers.length))throw new Error('Private remote access requires authenticator mode, trusted HTTPS and approved private-network peers. Run npm run network.');
 const privateAddress = privateIpv4(host) || (privateNetwork && Boolean(authConfigured && tls) && remoteMode);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Set PORT to a valid port number.');

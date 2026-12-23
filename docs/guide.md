@@ -139,14 +139,16 @@ Compaction preserves remaining files, sessions, settings and pending jobs. It re
 
 In **My PC**, each discovered folder has a **Pause folder** action. Pausing a folder excludes that folder and its descendants from new sync and PC writes. Resume it from **Paused folders**. Exclusions and the global pause persist across server restarts. Existing cached copies remain accessible; these controls are synchronization preferences, not privacy locks.
 
-Enable **Require local PC approval for new devices** in the guided setup to require each new session to be approved by a person at your PC. Existing sessions originally created using only the workspace key must sign in again. The phone displays a six-digit request code. Open a second CMD window from the project directory while PocketPC is running and enter:
+Enable **Require local PC approval for new devices** in the guided setup to require each new session to be approved by a person at your PC. Existing sessions originally created using only the workspace key must sign in again. The phone displays a six-digit request code. While PocketPC is running, open **PocketPC tools.cmd** (in the installed folder or a source checkout) and choose **Manage devices**. The menu lists pending requests and active sessions, and asks for confirmation before it approves, denies or revokes. In authenticator or workspace-key mode there is nothing to approve, but sessions can still be listed and revoked. A source checkout also accepts direct commands:
 
 ```cmd
 npm.cmd run devices -- list
 npm.cmd run devices -- approve CODE
+npm.cmd run devices -- deny CODE
+npm.cmd run devices -- revoke ID
 ```
 
-Replace CODE with the code displayed on your own phone. Do not approve unrecognized requests. You can deny a request with `npm.cmd run devices -- deny CODE`. Pending requests expire after ten minutes and cannot access workspace files, storage, device lists or activity logs. The browser automatically opens the workspace after approval. This is a local enrollment gate, not standardized 2FA, and approved sessions still have shared workspace authority.
+Do not approve unrecognized requests. Pending requests expire after ten minutes and cannot access workspace files, storage, device lists or activity logs. The browser automatically opens the workspace after approval. This is a local enrollment gate, not standardized 2FA, and approved sessions still have shared workspace authority.
 
 **My PC > Activity log** displays recent device, sync, storage and sharing events without storing file contents or workspace keys in the log. The log is bounded and not tamper-proof or exhaustive.
 

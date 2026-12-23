@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { X509Certificate, createHash } from 'node:crypto';
 import { createSecureContext } from 'node:tls';
+import type { Config } from './config.ts';
 
 export function isPrivateIpv4(address: string) {
   return isIP(address)===4 && /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(address);
@@ -54,4 +55,26 @@ export function remoteSessionScope(base:string,endpoint:string,policy:RemotePoli
 export function remotePeer(address:string|undefined,policy:RemotePolicy){
   if(!peerAllowed(address,policy.host,true,policy.peers))return null;
   return normalizePeer(address!);
+}
+
+// The server and the local device tool share these so that both select the same sessions.
+export function accessSettings(config:Config|undefined,env:NodeJS.ProcessEnv){
+  const host=(env.POCKETPC_HOST??config?.host)||'127.0.0.1';
+  return {
+    host,
+    port:Number(env.PORT||config?.port||4173),
+    workspaceKey:(env.POCKETPC_WORKSPACE_KEY??config?.workspaceKey)||undefined,
+    deviceApproval:env.POCKETPC_DEVICE_APPROVAL!==undefined?env.POCKETPC_DEVICE_APPROVAL==='1':Boolean(config?.deviceApproval),
+    tlsCert:env.POCKETPC_TLS_CERT??config?.tlsCert,
+    tlsKey:env.POCKETPC_TLS_KEY??config?.tlsKey,
+    tlsName:(env.POCKETPC_TLS_NAME??config?.tlsName)?.toLowerCase(),
+    remoteMode:isOverlayIpv4(host),
+    peers:approvedPeers(env.POCKETPC_APPROVED_PEERS!==undefined?env.POCKETPC_APPROVED_PEERS.split(',').map(v=>v.trim()).filter(Boolean):config?.approvedPeers??[]),
+  };
+}
+export function accessScope(workspaceKey:string|undefined,authGeneration:string|undefined,remote?:{endpoint:string;policy:RemotePolicy}){
+  const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
+  const keyHash=workspaceKey?digest(workspaceKey):'local';
+  const baseScope=authGeneration!==undefined?digest(keyHash+':'+authGeneration):keyHash;
+  return {keyHash,baseScope,scope:remote?remoteSessionScope(baseScope,remote.endpoint,remote.policy):baseScope};
 }

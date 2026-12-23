@@ -188,7 +188,6 @@ small { display: block; color: var(--muted); font-size: .8125rem; }
 .device-session { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 0; border-bottom:1px solid var(--line); }
 .device-session > div { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
 .device-session > .passkey-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; max-width:55%; flex-shrink:0; gap:6px; }
-.approval-command { display:block; padding:12px; white-space:normal; overflow-wrap:anywhere; background:var(--tint); border:1px solid var(--line); border-radius:8px; }
 .live-results { display:grid; gap:6px; max-height:42vh; overflow:auto; }
 .live-result { display:grid; gap:6px; padding:10px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .live-result > div:first-child { display:grid; gap:3px; }
