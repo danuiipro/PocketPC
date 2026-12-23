@@ -14,6 +14,7 @@ const path = location.pathname;
 const pageNames = ['Home', 'Files', 'Drop', 'My PC'];
 const state = { page: 'Home', folder: '', query: '', sort: 'name', fileLayout: 'list', category: 'all', favoriteOnly: false, files: [...samples], activity: [], jobs: [], receiver: null, selected: new Set(), system: null,
   sync: { configured: false, state: 'not-configured', folder: null, synced: 0, skipped: 0, lastScan: null, issues: [] } };
+const moveSaveTargets = new Map();
 const stored = (type, key) => { try { return window[type].getItem(key); } catch { return null; } };
 const storeValue = (type, key, value) => { try { window[type].setItem(key, value); } catch {} };
 const clearValue = (type, key) => { try { window[type].removeItem(key); } catch {} };
@@ -433,6 +434,7 @@ function forgetOwner({preserveStored=false}={}) {
   state.files = [];
   state.activity = [];
   state.jobs = [];
+  moveSaveTargets.clear();
   state.system = null;
   state.sync={configured:false,state:'not-configured',folder:null,synced:0,skipped:0,lastScan:null,issues:[]};
   currentLiveFiles=[];
@@ -463,7 +465,10 @@ function forgetOwner({preserveStored=false}={}) {
 function moveSaveControls(job) {
   const targets = job.blocked ? (state.sync.targets ?? []).filter(target => target.folder !== job.folder) : [];
   if (!targets.length) return '';
-  return '<div class="actions"><select aria-label="Another PC folder">' + targets.map(target => '<option value="' + escape(target.id) + '">' + escape(targetLabel(target)) + '</option>').join('') + '</select><button class="secondary" data-move-save="' + escape(job.id) + '">Save there instead</button></div>';
+  const preferred = moveSaveTargets.get(job.id);
+  const selected = targets.find(target => target.id === preferred)?.id ?? (!preferred && targets.length === 1 ? targets[0].id : '');
+  const options = targets.map(target => '<option value="' + escape(target.id) + '"' + (target.id === selected ? ' selected' : '') + '>' + escape(targetLabel(target)) + '</option>').join('');
+  return '<div class="actions"><select aria-label="Another PC folder" data-move-target="' + escape(job.id) + '"><option value="" disabled' + (!selected ? ' selected' : '') + '>Choose a folder</option>' + options + '</select><button class="secondary" data-move-save="' + escape(job.id) + '">Save there instead</button></div>';
 }
 
 function syncDetails() {
@@ -1545,7 +1550,11 @@ async function refreshSync(snapshot, snapshotJobs) {
   }
   if (foldersChanged) {
     const navigation = app.querySelector('#folder-navigation');
-    if (navigation) navigation.innerHTML = folderNavigation();
+    if (navigation) {
+      const focused = captureWorkspaceFocus(navigation);
+      navigation.innerHTML = folderNavigation();
+      restoreWorkspaceFocus(navigation, focused, navigation.querySelector('button') ?? app.querySelector('#search'));
+    }
   }
 }
 
@@ -1561,8 +1570,11 @@ function saveDownload(blob, name) {
 async function onClick(event) {
   const move = event.target.closest('[data-move-save]');
   if (move) {
+    const jobId = move.dataset.moveSave;
     const target = move.parentElement.querySelector('select').value;
-    await api('write-jobs/' + encodeURIComponent(move.dataset.moveSave) + '?target=' + encodeURIComponent(target), { method: 'POST' }, true);
+    if (!target) { message('Choose another PC folder first.'); return; }
+    await api('write-jobs/' + encodeURIComponent(jobId) + '?target=' + encodeURIComponent(target), { method: 'POST' }, true);
+    moveSaveTargets.delete(jobId);
     await refreshSync();
     return;
   }
@@ -1901,6 +1913,10 @@ async function onClick(event) {
   } else if ('new' in data) await newReceiver();
 }
 
+document.addEventListener('change', event => {
+  const select = event.target.closest('select[data-move-target]');
+  if (select) moveSaveTargets.set(select.dataset.moveTarget, select.value);
+});
 document.addEventListener('click', event => onClick(event).catch(error => {if(error.code!=='SESSION_CHANGED')message(error.message);}));
 
 async function poll(force=false) {
