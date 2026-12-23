@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -34,8 +35,6 @@ internal static class Setup
             if (String.IsNullOrWhiteSpace(destination) || !Path.IsPathRooted(destination)) throw new InvalidOperationException("Installation requires an absolute destination.");
             destination = Path.GetFullPath(destination);
             Install(destination);
-            if (interactive) MessageBox.Show("PocketPC is installed. Open Setup PocketPC.cmd in:\n\n" + destination + "\n\nThen use PocketPC.cmd to open the workspace. No workspace was started.", "PocketPC Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return 0;
         }
         catch (Exception error)
         {
@@ -43,6 +42,65 @@ internal static class Setup
             else Console.Error.WriteLine(error.Message);
             return 1;
         }
+        if (interactive) ShowSuccess(destination);
+        return 0;
+    }
+
+    // Runs only after a successful install: nothing here may turn that into a reported failure.
+    private static void ShowSuccess(string destination)
+    {
+        try
+        {
+            using (var form = CreateSuccessForm(destination, path => OpenFolder(path, Process.Start))) form.ShowDialog();
+        }
+        catch (Exception)
+        {
+            try { MessageBox.Show("PocketPC is installed in:\n\n" + destination + "\n\nOpen Setup PocketPC.cmd there.", "PocketPC Setup", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+            catch (Exception) { }
+        }
+    }
+
+    private static Form CreateSuccessForm(string destination, Action<string> openFolder)
+    {
+        var form = new Form { Text = "PocketPC Setup", Font = SystemFonts.MessageBoxFont, AutoScaleMode = AutoScaleMode.Font, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterScreen };
+        var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12) };
+        var heading = new Label { Text = "PocketPC is installed in:", AutoSize = true };
+        // Read-only text box so the whole path is visible and can be copied.
+        var location = new TextBox { Name = "InstallPath", Text = destination, ReadOnly = true, Multiline = true, Size = new Size(440, 48) };
+        var next = new Label { Text = "Open Setup PocketPC.cmd in that folder, then use PocketPC.cmd to open the workspace. No workspace was started.", AutoSize = true, MaximumSize = new Size(440, 0) };
+        var status = new Label { Name = "Status", AutoSize = true, MaximumSize = new Size(440, 0), Visible = false };
+        var buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        var open = new Button { Name = "OpenFolder", Text = "Open install folder", AutoSize = true };
+        var close = new Button { Name = "Close", Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
+        open.Click += (sender, e) =>
+        {
+            try
+            {
+                openFolder(destination);
+                status.Visible = false;
+            }
+            catch (Exception error)
+            {
+                status.Text = "Could not open the folder. PocketPC is still installed; open the path above yourself. " + error.Message;
+                status.Visible = true;
+            }
+        };
+        buttons.Controls.AddRange(new Control[] { open, close });
+        layout.Controls.AddRange(new Control[] { heading, location, next, status, buttons });
+        form.Controls.Add(layout);
+        form.AcceptButton = close;
+        form.CancelButton = close;
+        form.ActiveControl = close;
+        return form;
+    }
+
+    private static void OpenFolder(string path, Func<ProcessStartInfo, Process> start)
+    {
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException("The folder was not found.");
+        // The trailing separator stops the shell from running a same-named program beside the folder.
+        var info = new ProcessStartInfo(path.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar);
+        info.UseShellExecute = true;
+        using (start(info)) { }
     }
 
     private static void Install(string destination)
