@@ -26,6 +26,17 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Validate syntax, backend and real browser
         run: npm run verify
+      - name: Verify saving on a real exFAT volume
+        shell: pwsh
+        run: |
+          $disk = Join-Path $env:RUNNER_TEMP 'pocketpc-exfat.vhd'
+          $script = Join-Path $env:RUNNER_TEMP 'pocketpc-exfat.txt'
+          Set-Content -LiteralPath $script -Encoding ascii -Value "create vdisk file=`"$disk`" maximum=128 type=expandable",'attach vdisk','create partition primary','format fs=exfat quick','assign letter=X'
+          diskpart /s $script
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:POCKETPC_EXFAT_DIR = 'X:\'
+          node --test test/exfat.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Audit dependencies
         run: npm audit --omit=dev --audit-level=high
 
