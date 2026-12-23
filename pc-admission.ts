@@ -20,7 +20,7 @@ export function pcCategory(path:string,method:string):Category{
   if(section==='receivers'&&method==='POST'&&!id)return 'receiver';
   if(section==='receivers'||section==='guest'||section==='live-download'||(section==='requests'&&id))return 'guest';
   if(extra===undefined&&(
-    (section==='devices'&&id==='secure-workspace'&&!action&&method==='POST')||
+    (section==='devices'&&method==='POST'&&(id==='secure-workspace'?!action:Boolean(id)&&action==='remove'))||
     (method==='DELETE'&&((section==='owner'&&!id)||(section==='devices'&&id&&!action)||
       (section==='share'&&id&&!action)||(section==='activity'&&id&&action==='delivery')))
   ))return 'recovery';

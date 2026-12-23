@@ -70,8 +70,9 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
   // permission transitions without changing production enrollment policy.
   const permissionCodes=Array.from({length:3},()=>randomBytes(16).toString('base64url'));
   const operationCodes=Array.from({length:2},()=>randomBytes(16).toString('base64url'));
+  const removalCodes=Array.from({length:3},()=>randomBytes(16).toString('base64url'));
   const fixtureAuth=new AuthStore(process.env.POCKETPC_AUTH_DB);
-  for(const code of [...permissionCodes,...operationCodes])fixtureAuth.db.prepare('INSERT INTO recovery VALUES (?)').run(createHash('sha256').update(code).digest('hex'));
+  for(const code of [...permissionCodes,...operationCodes,...removalCodes])fixtureAuth.db.prepare('INSERT INTO recovery VALUES (?)').run(createHash('sha256').update(code).digest('hex'));
   fixtureAuth.close();
   for (const name of ['POCKETPC_TLS_CERT','POCKETPC_TLS_KEY','POCKETPC_TLS_NAME']) delete process.env[name];
   process.env.PORT = String(await freePort());
@@ -1214,9 +1215,40 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await until(() => evaluate('document.querySelector("#sign-in [role=alert]")?.textContent.includes("Passkey sign-in failed")'), 'revoked passkey can no longer log in');
     // A separate device authenticator enrolls a persistent read-only passkey.
     await call('WebAuthn.removeVirtualAuthenticator',{authenticatorId:ownerAuthenticator.authenticatorId});
-    await call('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+    const viewerAuthenticator=await call('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
     await evaluate('document.querySelector("#workspace-key").value=' + JSON.stringify(key) + ';document.querySelector("#auth-code").value=' + JSON.stringify(recovery[6]) + ';document.querySelector("#sign-in").requestSubmit()');
     await until(()=>exists('[data-page="My PC"]'),'owner recovery sign-in');
+    // A second session creates a passkey on itself, then the owner removes that device.
+    const lost=await fetch(origin+'/api/owner',{method:'POST',headers:{Authorization:'Bearer '+key,'User-Agent':'iPhone Safari','X-PocketPC-Code':removalCodes[0]}}).then(r=>r.json());
+    assert.equal(await evaluate(`(async()=>{
+      const token=${JSON.stringify(lost.token)},decode=v=>Uint8Array.from(atob(v.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+      const post=(url,body,headers={})=>fetch('/api/passkeys/'+url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+      const {options,requestId}=await post('register-options',{label:'Lost phone'},{'X-PocketPC-Code':${JSON.stringify(removalCodes[1])}}).then(r=>r.json());
+      const created=await navigator.credentials.create({publicKey:{...options,challenge:decode(options.challenge),user:{...options.user,id:decode(options.user.id)},excludeCredentials:[]}});
+      return (await post('register',{requestId,response:created.toJSON()})).status;
+    })()`),201);
+    await click('[data-page="My PC"]');await click('[data-devices]');
+    await until(()=>exists('[data-remove-device]'),'remove device offered');
+    const removeTarget='Array.from(document.querySelectorAll(".device-session")).find(row=>row.querySelector("strong").textContent.startsWith("iPhone")).querySelector("[data-remove-device]")';
+    await evaluate(removeTarget+'.click()');
+    await until(()=>exists('#remove-device-form'),'removal confirmation');
+    const removalText=await evaluate('document.querySelector("#dialog").innerText');
+    for(const text of ['Lost phone','sign in again','Guest links and Drops stay active','not recalled'])assert(removalText.includes(text),text+' in: '+removalText);
+    for(const width of [320,1200]){
+      await call('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:width<600});
+      await delay(260);
+      assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true,'removal dialog overflow at '+width);
+    }
+    await call('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:2,mobile:true});
+    assert.equal((await fetch(origin+'/api/files',{headers:{Authorization:'Bearer '+lost.token}})).status,200,'nothing removed before confirmation');
+    await evaluate('document.querySelector("#remove-device-form [name=code]").value='+JSON.stringify(removalCodes[2])+';document.querySelector("#remove-device-form").requestSubmit()');
+    await until(()=>evaluate('document.querySelector("#dialog h2")?.textContent==="Connected devices"'),'device removed');
+    assert.equal((await fetch(origin+'/api/files',{headers:{Authorization:'Bearer '+lost.token}})).status,401);
+    await click('#dialog .close');await click('[data-passkeys]');
+    await until(()=>exists('#passkey-enroll'),'passkeys after removal');
+    assert.equal(await evaluate('document.querySelector("#dialog").innerText.includes("Lost phone")'),false);
+    await evaluate('document.querySelector("#dialog").close()');
+    await call('WebAuthn.clearCredentials',{authenticatorId:viewerAuthenticator.authenticatorId});
     await click('[data-page="My PC"]');
     await click('[data-passkeys]');
     await until(()=>exists('#passkey-enroll'),'viewer enrollment');

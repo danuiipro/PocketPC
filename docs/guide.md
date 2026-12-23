@@ -381,6 +381,14 @@ When the configured LAN or approved private-network interface is temporarily mis
 
 In **My PC > Connection**, copy the phone setup link ending in /connect. On the Android companion, choose **Paste PC setup link** to import that exact HTTPS address from the clipboard; check it and save it explicitly. No workspace key, session, or approval is embedded in the link. The companion also accepts the origin itself. The browser connection checker and the companion distinguish an unavailable endpoint, a rejected address/peer, a wrong service, and other connection failures where the client can identify them. The cloud companion check uses a dedicated credential-free JSON endpoint; update the cloud host with the new package if it reports the check unavailable. Neither an address import nor a successful check creates a private network, verifies credentials, or proves that a different network can reach the PC.
 
+### Remove a device
+
+Open **My PC > Connected devices** as an owner and choose **Remove device**. In authenticator mode, confirm with a fresh authenticator or recovery code. PocketPC disconnects that session, deletes the passkey linked to it, and disconnects the other sessions signed in with that passkey. The confirmation names each of them before anything changes. A passkey synced between devices stops working on all of them.
+
+A passkey is linked to a session when the session signed in with it, or when that browser reported creating it on its own device. Passkeys created before this version, or on a separate phone or security key, are linked only to sessions that signed in with them. PocketPC does not guess: revoke any other passkey under **My PC > Passkeys**.
+
+The device can still sign in again with the workspace key plus your authenticator or a recovery code, or with another passkey. In local approval mode it needs a new approval, and in workspace-key mode the key is enough. Guest links and Drops stay active, except live PC file links made by a removed session. Downloaded files are not recalled.
+
 ### Change access for an enrolled passkey
 
 Open **My PC > Passkeys** as an owner. Choose **Make read-only** to restrict the credential to browsing and downloading approved workspace files, or **Make owner** to grant full workspace access again. Confirm the change with a fresh authenticator or recovery code. All sessions obtained using that specific passkey are disconnected, and its next sign-in receives the new role. Changing your current passkey disconnects you too; keep your workspace key and authenticator or another owner passkey available. Other credentials are not changed.

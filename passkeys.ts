@@ -4,6 +4,19 @@ import { isIP } from 'node:net';
 import type { AuthStore } from './auth.ts';
 
 type Challenge = { challenge: string; expires: number; binding: string; kind: 'register' | 'login'; label: string; role: 'owner' | 'viewer' };
+// The passkeys that belong to one device: the one its session signed in with, and
+// any that its own browser reported creating on itself. Nothing else is inferred.
+// Reads the database directly, so it also works when this address has no passkeys.
+export function devicePasskeys(auth: AuthStore, deviceId: string, passkeyId: string | null) {
+  const columns = auth.db.prepare('PRAGMA table_info(passkeys)').all().map(c=>c.name);
+  if (!columns.length) return [];
+  const linked = columns.includes('deviceId');
+  return auth.db.prepare('SELECT id,label,'+(linked?'deviceId':'NULL AS deviceId')+' FROM passkeys WHERE generation=? AND (id=?'+(linked?' OR deviceId=?':'')+') ORDER BY created')
+    .all(auth.generation,passkeyId,...(linked?[deviceId]:[])) as { id: string; label: string; deviceId: string | null }[];
+}
+export function deletePasskeys(auth: AuthStore, ids: string[]) {
+  for (const id of ids) auth.db.prepare('DELETE FROM passkeys WHERE generation=? AND id=?').run(auth.generation,id);
+}
 export class Passkeys {
   private pending = new Map<string, Challenge>();
   readonly origin: string;
@@ -22,6 +35,8 @@ export class Passkeys {
     );
     DELETE FROM passkeys WHERE generation NOT IN (SELECT generation FROM authenticator)`);
     if (!auth.db.prepare('PRAGMA table_info(passkeys)').all().some(c=>c.name==='role')) auth.db.exec("ALTER TABLE passkeys ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'");
+    // Older passkeys stay NULL: which device created them is unknown.
+    if (!auth.db.prepare('PRAGMA table_info(passkeys)').all().some(c=>c.name==='deviceId')) auth.db.exec('ALTER TABLE passkeys ADD COLUMN deviceId TEXT');
   }
   static create(auth: AuthStore | undefined, tls: boolean, name: string | undefined, host: string, port: number) {
     if (!auth) return undefined;
@@ -78,14 +93,17 @@ export class Passkeys {
     });
     return { options, requestId: this.reserve('register', binding, options.challenge, label, role) };
   }
-  async register(binding: string, body: any, authorized: () => boolean) {
+  async register(binding: string, body: any, authorized: () => boolean, deviceId: string | null = null) {
     const request = this.take(body.requestId,'register',binding);
     const verified = await verifyRegistrationResponse({ response: body.response, expectedChallenge: request.challenge,
       expectedOrigin: this.origin, expectedRPID: this.rpID, requireUserVerification: true, requireUserPresence: true });
     if (!verified.verified || !verified.registrationInfo.userVerified || !authorized() || !this.current() || this.list().length >= 16)
       throw new Error('Passkey registration could not be verified.');
     const credential = verified.registrationInfo.credential;
-    this.auth.db.prepare('INSERT INTO passkeys (generation,rpID,id,publicKey,counter,label,created,used,role) VALUES (?,?,?,?,?,?,?,?,?)').run(this.auth.generation,this.rpID,credential.id,credential.publicKey,credential.counter,request.label,Date.now(),0,request.role);
+    // A phone or security key used from another browser reports cross-platform
+    // and must not be linked to the session that asked for it.
+    const creator = body.response?.authenticatorAttachment === 'platform' ? deviceId : null;
+    this.auth.db.prepare('INSERT INTO passkeys (generation,rpID,id,publicKey,counter,label,created,used,role,deviceId) VALUES (?,?,?,?,?,?,?,?,?,?)').run(this.auth.generation,this.rpID,credential.id,credential.publicKey,credential.counter,request.label,Date.now(),0,request.role,creator);
   }
   async loginOptions(binding = '') {
     const options = await generateAuthenticationOptions({ rpID: this.rpID, userVerification: 'required', timeout: 120000 });

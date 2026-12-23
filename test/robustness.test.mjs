@@ -117,6 +117,7 @@ test('PC admission bounds peer and global bursts, concurrency, and independent r
   assert.equal(pcCategory('/api/requests/token','POST'),'guest');
   assert.equal(pcCategory('/api/requests','POST'),'control');
   assert.equal(pcCategory('/api/devices/secure-workspace','POST'),'recovery');
+  assert.equal(pcCategory('/api/devices/fixture-device/remove','POST'),'recovery');
   assert.equal(pcCategory('/api/activity/id/delivery','DELETE'),'recovery');
   assert.equal(admission.admit(undefined,'/api/config','GET').allowed,false);
   assert.equal(admit('unvalidated-address').allowed,false);

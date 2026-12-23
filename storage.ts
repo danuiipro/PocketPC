@@ -263,6 +263,26 @@ export class Storage {
     return Boolean(this.db.prepare('DELETE FROM sessions WHERE workspace = ? AND mode_key = ? AND deviceId = ?').run(owner, scope, id).changes);
   }
 
+  deviceId(binding: string) {
+    return (this.db.prepare('SELECT deviceId FROM sessions WHERE token_hash = ?').get(binding)?.deviceId ?? null) as string | null;
+  }
+
+  deviceSession(owner: string, scope: string, id: string, approvalRequired = false) {
+    return this.db.prepare('SELECT deviceId, deviceName, passkeyId FROM sessions WHERE workspace = ? AND mode_key = ? AND deviceId = ? AND expires > ? AND approvalCode IS NULL AND (? = 0 OR approvedAt > 0)')
+      .get(owner, scope, id, Date.now(), approvalRequired ? 1 : 0) as { deviceId: string; deviceName: string; passkeyId: string | null } | undefined;
+  }
+
+  // Every session that goes when these device rows and passkeys are removed.
+  linkedSessions(owner: string, deviceIds: string[], passkeyIds: string[]) {
+    const marks = (values: string[]) => values.map(() => '?').join(',');
+    return this.db.prepare('SELECT token_hash, deviceId, deviceName FROM sessions WHERE workspace = ? AND (deviceId IN (' + marks(deviceIds) + ') OR passkeyId IN (' + marks(passkeyIds) + ')) ORDER BY lastSeen DESC')
+      .all(owner, ...deviceIds, ...passkeyIds) as { token_hash: string; deviceId: string; deviceName: string }[];
+  }
+
+  removeSessions(bindings: string[]) {
+    return this.transaction(() => bindings.reduce((count, binding) => count + Number(this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(binding).changes), 0));
+  }
+
   activateRemoteScope(scope?:string){
     this.transaction(()=>{
       const previous=this.db.prepare("SELECT value FROM sync_preferences WHERE key='active-remote-scope'").get()?.value as string|undefined;

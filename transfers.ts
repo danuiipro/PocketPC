@@ -7,6 +7,7 @@ import type { FolderWorkspace } from './folder-sync.ts';
 import { validFileName, fileMime, canPreview, maxBytes, maxFileLabel, fileCountLimit, workspaceBytesLimit } from './file-types.ts';
 import { platform, arch, totalmem, freemem, cpus, uptime } from 'node:os';
 import type { AuthStore } from './auth.ts';
+import { devicePasskeys, deletePasskeys } from './passkeys.ts';
 import type { Passkeys } from './passkeys.ts';
 import { Vault, VaultError } from './vault.ts';
 import { ResumableUploads, UploadError, readChunk } from './resumable.ts';
@@ -335,7 +336,7 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
       }
       if (method === 'POST' && id === 'register' && !action) {
         try {
-          await passkeys.register(hash(credential), await readJson(req), administrator);
+          await passkeys.register(hash(credential), await readJson(req), administrator, db.deviceId(binding));
           db.audit(baseScope, 'device', 'A passkey was registered.');
           return sendJson(res, 201, {});
         } catch { return fail(400, 'Passkey registration failed or expired. Start again with a fresh code.'); }
@@ -640,6 +641,33 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
       if(relayRevocation==='closed')db.audit(baseScope,'security','Closed temporary relay capabilities during workspace recovery.');
       if(relayRevocation==='unconfirmed')db.audit(baseScope,'security','Relay revocation could not be confirmed; new relay sharing paused.');
       return sendJson(res,200,{...result,shares:result.shares+liveCount,relayRevocation});
+    }
+    // Removing a device also deletes its linked passkey, so it needs a fresh code
+    // wherever an authenticator is configured, like revoking a passkey.
+    if (section === 'devices' && owner === 'shared' && id && (action === 'removal' && method === 'GET' || action === 'remove' && method === 'POST')) {
+      if (!administrator()) return fail(403,'Owner access is required.');
+      const target = db.deviceSession(owner, scope, id, approvalRequired);
+      if (!target) return fail(404, 'Device session unavailable.');
+      if (db.deviceId(binding) === target.deviceId) return fail(400, 'This is the browser you are using. Choose Disconnect this device instead.');
+      const keys = auth ? devicePasskeys(auth, target.deviceId, target.passkeyId) : [];
+      const passkeyIds = [...new Set([...(target.passkeyId ? [target.passkeyId] : []), ...keys.map(key => key.id)])];
+      const deviceIds = [...new Set([target.deviceId, ...keys.flatMap(key => key.deviceId ? [key.deviceId] : [])])];
+      const sessions = db.linkedSessions(owner, deviceIds, passkeyIds);
+      const currentSessionRevoked = sessions.some(session => session.token_hash === binding);
+      if (method === 'GET') return sendJson(res, 200, { name: target.deviceName, passkeys: keys.map(key => key.label),
+        others: sessions.filter(session => session.deviceId !== target.deviceId).map(session => ({ name: session.deviceName, current: session.token_hash === binding })) });
+      if (auth) {
+        const code = req.headers['x-pocketpc-code'];
+        const result = auth.verify(typeof code === 'string' ? code.trim() : '');
+        if (result !== 'ok') return fail(result === 'locked' ? 429 : 401, 'Enter a fresh authenticator or recovery code.');
+        // The passkey goes first so that it cannot open a new session.
+        deletePasskeys(auth, keys.map(key => key.id));
+      }
+      const disconnected = db.removeSessions(sessions.map(session => session.token_hash));
+      vault?.prune(value=>db.sessionRole(value,scope)==='owner');
+      pruneTickets();
+      db.audit(baseScope, 'device', keys.length ? 'A device was removed with its linked passkey.' : 'A device was removed.');
+      return sendJson(res, 200, { sessions: disconnected, passkeys: keys.length, currentSessionRevoked });
     }
     if (section === 'devices' && owner === 'shared' && !action) {
       if (method === 'GET' && !id) return sendJson(res, 200, db.devices(owner, scope, credential, approvalRequired));

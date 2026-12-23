@@ -1243,10 +1243,34 @@ async function showConnection(){
 }
 async function connectedDevices() {
   const devices = await api('devices', {}, true);
-  openDialog(`<h2>Connected devices</h2><p>Revoke a session to disconnect that browser. ${state.authenticator ? 'A new sign-in requires a registered passkey or the workspace key plus authenticator or recovery code.' : state.deviceApproval ? 'A new sign-in requires local PC approval.' : 'A device with the workspace key can sign in again.'}</p>
+  openDialog(`<h2>Connected devices</h2><p>Disconnect ends one browser session. Remove device also deletes the passkey linked to it. ${state.authenticator ? 'A new sign-in requires a registered passkey or the workspace key plus authenticator or recovery code.' : state.deviceApproval ? 'A new sign-in requires local PC approval.' : 'A device with the workspace key can sign in again.'}</p>
     <div class="device-list pc-security-records">${devices.map(device => `<div class="device-session"><div><strong>${escape(device.name)}${device.current ? ' (this device)' : ''}</strong><small>${device.role === 'viewer' ? 'Read-only' : 'Owner'}</small>
     <small>${device.peer ? 'Private peer: '+escape(device.peer)+' / ':''}${device.lastSeen ? 'Last active: ' + escape(new Date(device.lastSeen).toLocaleString()) : 'Last activity unknown'}</small></div>
-    ${device.current ? '' : `<button class="secondary" data-revoke-device="${device.id}">Disconnect</button>`}</div>`).join('')}</div>${state.authenticator?'<button class="secondary" data-secure-workspace>Secure workspace</button>':''}`);
+    ${device.current ? '' : `<div class="passkey-actions"><button class="secondary" data-revoke-device="${device.id}">Disconnect</button><button class="secondary" data-remove-device="${device.id}">Remove device</button></div>`}</div>`).join('')}</div>${state.authenticator?'<button class="secondary" data-secure-workspace>Secure workspace</button>':''}`);
+}
+
+async function removeDevice(id) {
+  const plan = await api('devices/' + encodeURIComponent(id) + '/removal', {}, true);
+  const others = plan.others.map(session => session.name + (session.current ? ' (the browser you are using now, which will be signed out)' : ''));
+  const passkeys = plan.passkeys.length ? '<p>Deletes its passkey: <strong>' + escape(plan.passkeys.join(', ')) + '</strong>. If that passkey is synced or shared with another device, it stops working there too.</p>' :
+    state.authenticator ? '<p>No passkey is linked to this session, so none is deleted. If this device has a passkey, also revoke it under Passkeys.</p>' : '';
+  const signIn = state.authenticator ? 'It can still sign in again with the workspace key plus your authenticator or a recovery code, or with another passkey.' :
+    state.deviceApproval ? 'With the workspace key it can ask to sign in again, and needs your approval on the PC.' : 'It can still sign in again with the workspace key.';
+  openDialog('<h2>Remove this device?</h2><p>Signs out <strong>' + escape(plan.name) + '</strong> and ends its session.</p>' +
+    (others.length ? '<p>Also signs out these sessions linked to the same passkey: <strong>' + escape(others.join(', ')) + '</strong>.</p>' : '') + passkeys +
+    '<p><strong>What remains:</strong> ' + signIn + ' Guest links and Drops stay active, except live PC file links made by a removed session. Files already downloaded are not recalled.</p>' +
+    '<form id="remove-device-form">' + (state.authenticator ? '<label>Fresh authenticator or recovery code<input name="code" type="password" required maxlength="22" autocomplete="one-time-code"></label>' : '') +
+    '<p role="alert"></p><button class="primary" type="submit">Remove device</button><button class="secondary" type="button" data-devices>Cancel</button></form>');
+  const credential = owner;
+  workingForm('#remove-device-form', async values => {
+    const options = { method: 'POST' };
+    if (state.authenticator) options.headers = { 'X-PocketPC-Code': String(values.get('code')).trim() };
+    const result = await api('devices/' + encodeURIComponent(id) + '/remove', options, true);
+    if (owner !== credential) return;
+    if (result.currentSessionRevoked) { forgetOwner(); message('Device removed. It shared a passkey with this browser, so sign in again.'); return; }
+    await connectedDevices();
+    message('Device removed. ' + result.sessions + ' session(s) disconnected, ' + result.passkeys + ' passkey(s) deleted.');
+  });
 }
 
 async function manageStorage() {
@@ -1819,6 +1843,8 @@ async function onClick(event) {
     changePasskeyRole(data.changePasskey,data.currentRole);
   } else if ('devices' in data) {
     await connectedDevices();
+  } else if (data.removeDevice) {
+    await removeDevice(data.removeDevice);
   } else if (data.revokeDevice) {
     openDialog('<h2>Disconnect this device?</h2><p>Its current session will be revoked. Your files and other sessions remain intact.</p><button class="primary" data-confirm-revoke-device="' + escape(data.revokeDevice) + '">Disconnect session</button>');
   } else if (data.confirmRevokeDevice) {
