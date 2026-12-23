@@ -196,3 +196,129 @@ jobs:
             dist/android/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+  verify-relay-deploy:
+    # Installs the relay kit on a throwaway runner. Never point this at a real host.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DOMAIN: relay.test.invalid
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install nginx and shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx shellcheck
+      - name: Lint the relay scripts
+        run: shellcheck -x -P SCRIPTDIR deploy/relay/install.sh deploy/relay/relayctl.sh deploy/relay/common.sh
+      - name: Relay kit tests on Linux
+        run: node --test test/deploy-relay.test.mjs
+      - name: Prepare throwaway certificate and Node path
+        run: |
+          sudo install -m 0755 "$(command -v node)" /usr/bin/node
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$DOMAIN" \
+            -addext "subjectAltName=DNS:$DOMAIN" -keyout "$RUNNER_TEMP/key.pem" -out "$RUNNER_TEMP/cert.pem"
+          sudo install -d "/etc/letsencrypt/live/$DOMAIN"
+          sudo install -m 0644 "$RUNNER_TEMP/cert.pem" "/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
+          sudo install -m 0600 "$RUNNER_TEMP/key.pem" "/etc/letsencrypt/live/$DOMAIN/privkey.pem"
+          sudo systemctl start nginx
+      - name: Install, provision and start
+        run: |
+          sudo bash deploy/relay/install.sh --domain "$DOMAIN"
+          id="$(node -p "require('crypto').randomBytes(16).toString('base64url')")"
+          secret="$(node -p "require('crypto').randomBytes(32).toString('base64url')")"
+          echo "::add-mask::$secret"
+          printf '%s' "$id" >"$RUNNER_TEMP/host-id"
+          printf '%s' "$secret" >"$RUNNER_TEMP/host-secret"
+          printf "POCKETPC_RENDEZVOUS_HOSTS='[{\"id\":\"%s\",\"secret\":\"%s\"}]'\n" "$id" "$secret" |
+            sudo tee /etc/pocketpc-relay/relay.env >/dev/null
+          for list in senders recipients; do
+            echo 'allow 127.0.0.1;' | sudo tee "/etc/pocketpc-relay/$list.allow" >/dev/null
+          done
+          sudo bash deploy/relay/install.sh --domain "$DOMAIN" --start
+      - name: Check the unit and the rendered proxy configuration
+        run: |
+          sudo nginx -t
+          report="$(sudo systemd-analyze verify /etc/systemd/system/pocketpc-relay.service 2>&1)"
+          echo "$report"
+          if grep -q pocketpc-relay <<<"$report"; then exit 1; fi
+          systemd-analyze security pocketpc-relay.service --no-pager | tail -n 3
+      - name: Check the running relay through the proxy
+        run: |
+          sleep 5
+          systemctl is-active pocketpc-relay.service
+          test "$(systemctl show -p NRestarts --value pocketpc-relay.service)" = 0
+          pid="$(systemctl show -p MainPID --value pocketpc-relay.service)"
+          test "$(ps -o user:32= -p "$pid" | tr -d ' ')" = pocketpc-relay
+          listeners="$(sudo ss -Hltnp | grep "pid=$pid,")"
+          echo "$listeners"
+          test "$(wc -l <<<"$listeners")" = 1
+          grep -q '127\.0\.0\.1:4197' <<<"$listeners"
+
+          cat >"$RUNNER_TEMP/smoke.mjs" <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { request } from 'node:https';
+          import { networkInterfaces } from 'node:os';
+          import { pathToFileURL } from 'node:url';
+          const { sealChunkedRelayFile,openChunkedRelayFile }=await import(pathToFileURL(process.env.GITHUB_WORKSPACE+'/relay-transfer.ts'));
+          const domain=process.env.DOMAIN,temp=process.env.RUNNER_TEMP;
+          const read=name=>readFileSync(temp+'/'+name,'utf8');
+          const ca=read('cert.pem'),id=read('host-id'),secret=read('host-secret');
+          const send=(path,{method='GET',token,body,headers={},address='127.0.0.1',name=domain}={})=>new Promise((resolve,reject)=>{
+            const req=request({host:address,port:443,servername:name,ca,agent:false,path,method,headers:{Host:name,
+              ...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/octet-stream','Content-Length':body.length}:{}),...headers}},
+              res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve({status:res.statusCode,bytes:Buffer.concat(parts)}));});
+            req.on('error',reject);req.end(body);
+          });
+          const status=async(expected,path,options)=>assert.equal((await send(path,options)).status,expected,(options?.method??'GET')+' '+path.replace(id,':id'));
+          const health=await send('/v1/health');
+          assert.equal(health.status,200);assert.equal(JSON.parse(health.bytes).localOnly,true);
+          // A whole drop with a full-size chunk and a short one.
+          const base='/v1/hosts/'+id,bytes=Buffer.alloc(300*1024,7),sealed=sealChunkedRelayFile('smoke.bin',bytes),route=base+'/chunk-offers/'+sealed.series;
+          await status(200,base+'/heartbeat',{method:'POST',token:secret,headers:{'Content-Length':'0'}});
+          const created=await send(route+'/size/'+sealed.size,{method:'POST',token:secret,body:sealed.manifest});
+          assert.equal(created.status,201);
+          const {ticket}=JSON.parse(created.bytes);
+          for(const [index,chunk] of sealed.chunks.entries())await status(200,route+'/chunks/'+index,{method:'PUT',token:secret,body:chunk});
+          await status(200,route+'/publish',{method:'POST',token:secret});
+          const manifest=Buffer.from(JSON.parse((await send('/v1/chunk-offer',{token:ticket})).bytes).manifest,'base64url'),frames=[];
+          for(let index=0;index<sealed.chunks.length;index++)frames.push((await send('/v1/chunk-offer/chunks/'+index,{token:ticket})).bytes);
+          assert(openChunkedRelayFile(sealed.series,sealed.size,manifest,frames,sealed.key).bytes.equals(bytes));
+          await status(200,route,{method:'DELETE',token:secret});
+          // Refusals: server checks, proxy limits and the proxy allowlist.
+          await status(403,'/v1/health',{headers:{Origin:'https://'+domain}});
+          await status(403,'/v1/health',{headers:{'Sec-Fetch-Site':'cross-site'}});
+          await status(403,'/receive');
+          await status(400,base+'/heartbeat',{method:'POST',token:secret,headers:{'Transfer-Encoding':'chunked'}});
+          await status(413,route+'/chunks/0',{method:'PUT',token:secret,headers:{'Content-Length':String(1024*1024),'Content-Type':'application/octet-stream'}});
+          const outside=Object.values(networkInterfaces()).flat().find(entry=>entry.family==='IPv4'&&!entry.internal).address;
+          for(const path of ['/v1/health',base+'/heartbeat','/v1/chunk-offer'])await status(403,path,{address:outside});
+          await assert.rejects(send('/v1/health',{name:'other.test.invalid'}));
+          console.log('Relay answered through nginx; refusals held.');
+          JS
+          node "$RUNNER_TEMP/smoke.mjs"
+      - name: Update, roll back and stop
+        run: |
+          echo '// next release' >>rendezvous.ts
+          sudo bash deploy/relay/install.sh --domain "$DOMAIN"
+          sleep 3
+          systemctl is-active pocketpc-relay.service
+          sudo bash deploy/relay/relayctl.sh rollback
+          sleep 3
+          systemctl is-active pocketpc-relay.service
+          if grep -q '// next release' /opt/pocketpc-relay/current/rendezvous.ts; then exit 1; fi
+          sudo bash deploy/relay/relayctl.sh stop
+          if systemctl is-active --quiet pocketpc-relay.service; then exit 1; fi
+          if sudo ss -Hltn | grep -q ':4197 '; then exit 1; fi
+          if curl -sf --cacert "$RUNNER_TEMP/cert.pem" --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/v1/health"; then exit 1; fi
+      - name: Relay logs on failure
+        if: failure()
+        run: |
+          sudo journalctl -u pocketpc-relay.service --no-pager -n 100
+          sudo tail -n 50 /var/log/nginx/error.log /var/log/nginx/pocketpc-relay.access.log

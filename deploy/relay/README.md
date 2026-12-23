@@ -1,7 +1,7 @@
 # Relay deployment kit (groundwork, not a public service)
 
-For one Ubuntu 24.04 host (1 vCPU, 2 GB). It has **not been run on a real Linux
-host**.
+For one Ubuntu 24.04 host (1 vCPU, 2 GB). CI installs and starts it on a throwaway
+runner with a self-signed certificate; it has **not been run on a real server**.
 
 ```
 internet --TLS--> nginx :443 --HTTP--> 127.0.0.1:4197 (rendezvous-server.ts)
