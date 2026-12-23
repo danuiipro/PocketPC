@@ -42,6 +42,10 @@ export type SyncStatus = {
   issues: { name: string; reason: string }[];
 };
 
+class UnsafeTarget extends Error {
+  constructor() { super('This drive cannot save safely. The return stays in PocketPC.'); }
+}
+
 export class FolderSync {
   private readonly requested: string;
   private readonly db: Storage;
@@ -360,7 +364,19 @@ export class FolderSync {
     return (await this.readStable(root, name, info)).equals(bytes) ? 'same' : 'different';
   }
 
+  // An interrupted save can leave this job's staging file, possibly still
+  // hard-linked to the published copy.
+  private async removeStaging(root: string, jobId: string) {
+    const prefix = '.pocketpc-' + jobId + '-';
+    for (const name of await readdir(root)) {
+      if (!name.startsWith(prefix) || !/^[0-9a-f]{16}\.part$/.test(name.slice(prefix.length))) continue;
+      await this.verifyRoot();
+      if ((await lstat(join(root, name))).isFile()) await unlink(join(root, name));
+    }
+  }
+
   private async saveJob(root: string, job: WriteJob) {
+    await this.removeStaging(root, job.id);
     const file = this.db.file(job.fileId);
     if (!file || !validWriteName(file.name)) throw new Error('Invalid file');
     const digest = createHash('sha256').update(file.bytes).digest('hex');
@@ -397,17 +413,12 @@ export class FolderSync {
         } finally { await handle.close(); }
         if (await this.existing(root, tmpName, file.bytes) !== 'same') throw new Error('Staging verification failed');
         await this.verifyRoot();
-        // Atomic publication without replacing an existing path.
+        // Atomic publication without replacing an existing path. Writing the final
+        // name directly is not allowed: an interruption would leave a partial file.
         try { await link(tmp, join(root, name)); }
         catch (error) {
-          // Some filesystems and sandboxed Windows processes deny hard links.
-          // Exclusive creation still never replaces an existing destination.
-          // Unlike hard-link publication, this fallback may be visible during writing.
           if (!['EPERM','EACCES','ENOTSUP','EOPNOTSUPP','EXDEV'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-          await this.verifyRoot();
-          const destination = await open(join(root, name), 'wx');
-          try { await destination.writeFile(file.bytes); await destination.sync(); }
-          finally { await destination.close(); }
+          throw new UnsafeTarget();
         }
       } finally {
         if (created) {
@@ -430,7 +441,9 @@ export class FolderSync {
     for (const job of this.db.pendingWrites(target)) {
       if (this.blocked()) break;
       try { await this.saveJob(root, job); }
-      catch { this.db.writeError(job.id, 'Could not save safely. PocketPC will retry.'); }
+      catch (error) {
+        this.db.writeError(job.id, error instanceof UnsafeTarget ? error.message : 'Could not save safely. PocketPC will retry.');
+      }
     }
   }
 

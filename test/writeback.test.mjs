@@ -1,0 +1,87 @@
+import { fixtureDirectory } from './fixtures.mjs';
+import assert from 'node:assert/strict';
+import { test, mock } from 'node:test';
+import fsp, { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+import { FolderSync } from '../folder-sync.ts';
+import { Storage } from '../storage.ts';
+
+const real = { link: fsp.link, open: fsp.open, unlink: fsp.unlink };
+const body = Buffer.from('returned revision '.repeat(64));
+const fail = code => Object.assign(new Error(code), { code });
+
+async function setup(t) {
+  const directory = await fixtureDirectory('pocketpc-writeback-test-');
+  const root = join(directory, 'approved');
+  await mkdir(root);
+  await writeFile(join(root, 'report.txt'), 'original');
+  const db = new Storage(join(directory, 'db.sqlite'), new Map());
+  const sync = new FolderSync(db, root, true);
+  await sync.scan();
+  db.insertFile('returned', 'shared', { name: 'report.txt', folder: 'Returns', mime: 'text/plain', bytes: body });
+  const target = sync.writeTarget();
+  db.db.prepare("INSERT INTO write_jobs (id, fileId, source, identity, folder) VALUES ('job0000001', 'returned', ?, ?, ?)")
+    .run(target.source, target.identity, target.folder);
+  t.after(() => { restore(); db.db.close(); });
+  return { root, db, sync };
+}
+function replace(name, implementation) { mock.method(fsp, name, implementation); syncBuiltinESMExports(); }
+function restore() { mock.restoreAll(); syncBuiltinESMExports(); }
+const job = db => db.db.prepare("SELECT state, finalName, error FROM write_jobs WHERE id = 'job0000001'").get();
+const listing = async root => (await readdir(root)).sort();
+
+async function assertSavedOnce(root, db) {
+  const names = await listing(root);
+  assert.equal(job(db).state, 'saved');
+  assert.deepEqual(names, [job(db).finalName, 'report.txt'].sort());
+  assert.deepEqual(await readFile(join(root, job(db).finalName)), body);
+  assert.equal(await readFile(join(root, 'report.txt'), 'utf8'), 'original');
+}
+
+test('a folder without safe publication never exposes a partial copy', async t => {
+  const { root, db, sync } = await setup(t);
+  replace('link', async () => { throw fail('EPERM'); });
+  // Interrupts any direct write to a final filename halfway through.
+  replace('open', async (path, ...rest) => {
+    const handle = await real.open(path, ...rest);
+    if (rest[0] === 'wx' && !path.endsWith('.part'))
+      handle.writeFile = async bytes => { await handle.write(bytes.subarray(0, bytes.length >> 1)); throw fail('EIO'); };
+    return handle;
+  });
+  await sync.scan();
+  await sync.scan();
+  t.diagnostic('folder after two attempts: ' + JSON.stringify(await listing(root)));
+  assert.deepEqual(await listing(root), ['report.txt']);
+  assert.equal(job(db).state, 'pending');
+  assert.match(job(db).error, /cannot save safely/);
+  restore();
+  await sync.scan();
+  await assertSavedOnce(root, db);
+});
+
+test('a retry removes only this job\'s leftover staging files', async t => {
+  const { root, db, sync } = await setup(t);
+  const own = '.pocketpc-job0000001-0123456789abcdef.part';
+  const foreign = '.pocketpc-job0000002-0123456789abcdef.part';
+  await writeFile(join(root, own), body.subarray(0, 10));
+  await writeFile(join(root, foreign), 'another job');
+  await sync.scan();
+  assert.equal((await listing(root)).includes(own), false);
+  assert.equal(await readFile(join(root, foreign), 'utf8'), 'another job');
+  await real.unlink(join(root, foreign));
+  await assertSavedOnce(root, db);
+});
+
+test('a lost receipt after publication does not create a second copy', async t => {
+  const { root, db, sync } = await setup(t);
+  replace('unlink', async path => { if (path.endsWith('.part')) throw fail('EBUSY'); return real.unlink(path); });
+  const receipt = mock.method(db, 'completeWrite', () => { throw new Error('interrupted'); });
+  await sync.scan();
+  t.diagnostic('folder after interruption: ' + JSON.stringify(await listing(root)));
+  assert.equal(job(db).state, 'pending');
+  receipt.mock.restore();
+  restore();
+  await sync.scan();
+  await assertSavedOnce(root, db);
+});
