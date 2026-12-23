@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 # Shared by install.sh and relayctl.sh.
+# The path variables are read by the scripts that source this file.
+# shellcheck disable=SC2034
 
 fail() {
   echo "Error: $*" >&2

@@ -35,7 +35,9 @@ node_bin="$root/usr/bin/node"
 node_version="$("$node_bin" --version)"
 node_major="${node_version#v}"
 node_major="${node_major%%.*}"
-[[ "$node_major" =~ ^[0-9]+$ ]] && [ "$node_major" -ge 24 ] || fail "Node.js 24 or newer is required, found $node_version."
+if ! [[ "$node_major" =~ ^[0-9]+$ ]] || [ "$node_major" -lt 24 ]; then
+  fail "Node.js 24 or newer is required, found $node_version."
+fi
 command -v nginx >/dev/null || fail "Install nginx first (see README.md)."
 
 # Exactly the modules rendezvous-server.ts imports; no npm dependencies.
