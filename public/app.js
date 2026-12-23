@@ -131,7 +131,7 @@ reader.addEventListener('close', () => {
   releasePreview();
 });
 
-function openDialog(markup) {
+function openDialog(markup, { focusHeading = false } = {}) {
   dialog.innerHTML = '<div class="dialog-body">' + markup +
     '<form method="dialog"><button class="close" aria-label="Close dialog">×</button></form></div>';
   const heading = dialog.querySelector('h2');
@@ -140,8 +140,9 @@ function openDialog(markup) {
   dialog.setAttribute('aria-labelledby', heading.id);
   updateDialogViewport();
   if (!dialog.open) dialog.showModal();
-  const input=dialog.querySelector('input:not([readonly]):not([disabled]):not([type=hidden])');
-  (input??heading).focus({preventScroll:true});
+  const input=[...dialog.querySelectorAll('input:not([readonly]):not([disabled]):not([type=hidden])')]
+    .find(field=>!field.closest('details:not([open])'));
+  ((focusHeading?null:input)??heading).focus({preventScroll:true});
 }
 
 function sessionChangedError(){
@@ -283,6 +284,16 @@ async function passkeySignIn() {
   beginPolling();
 }
 
+function signInHelp() {
+  const authenticator = state.authenticator ?
+    '<p>Use the six-digit code from the PocketPC entry in your authenticator app, or one of the recovery codes saved when you set it up. Each recovery code works once.</p>' :
+    '<p>Optional extra protection: stop PocketPC on the PC, then open <strong>PocketPC tools.cmd</strong> and choose <strong>3. Manage authentication</strong> (from a source folder: <code>npm.cmd run auth</code>). It shows a setup key for your authenticator app and one-time recovery codes.</p>';
+  return '<details class="sign-in-help"><summary>Where do I find ' + (state.authenticator ? 'the key and codes' : 'the key') + '?</summary>' +
+    '<p>On your PC, open the private settings file and copy the value of <code>workspaceKey</code>:</p>' +
+    '<ul><li>Installed PocketPC: <code>%LOCALAPPDATA%\\PocketPC\\data\\config.json</code></li><li>Source folder: <code>.pocketpc\\config.json</code></li></ul>' +
+    '<p>Setup (<strong>Setup PocketPC.cmd</strong> or <code>npm.cmd run setup</code>) also prints the key when you save your settings. Keep it private.</p>' + authenticator + '</details>';
+}
+
 function renderSignIn() {
   if (state.deviceApproval && pendingEnrollment) { renderEnrollment(); void pollEnrollment(); return; }
   app.className = 'guest';
@@ -290,7 +301,7 @@ function renderSignIn() {
     '<section class="receive-panel"><h2>Workspace key</h2><p>Enter the key configured on your PC to open its shared workspace.</p>' +
     '<form id="sign-in"><label for="workspace-key">Key</label><input id="workspace-key" name="key" type="password" autocomplete="current-password" required>' +
     (state.authenticator ? '<label for="auth-code">Authenticator or recovery code</label><input id="auth-code" name="code" type="password" autocomplete="one-time-code" required maxlength="22"><p class="muted">Enter the current six-digit code from your authenticator, or a one-time recovery code. No PC approval is required.</p>' : '') +
-    '<p role="alert"></p><button class="primary" type="submit">Connect</button></form>' + (state.passkeys ? '<button class="secondary" id="passkey-sign-in">Sign in with a passkey</button>' : '') + '<p class="muted"><a href="/connect">Check this connection without signing in</a></p>'+(state.privateRemote?'<p class="muted">Private remote sessions expire after inactivity or a day. Sign in again with your passkey or authenticator; no PC approval is needed.</p>':'')+'</section>';
+    '<p role="alert"></p><button class="primary" type="submit">Connect</button></form>' + signInHelp() + (state.passkeys ? '<button class="secondary" id="passkey-sign-in">Sign in with a passkey</button>' : '') + '<p class="muted"><a href="/connect">Check this connection without signing in</a></p>'+(state.privateRemote?'<p class="muted">Private remote sessions expire after inactivity or a day. Sign in again with your passkey or authenticator; no PC approval is needed.</p>':'')+'</section>';
   const passkeyButton = app.querySelector('#passkey-sign-in');
   if (passkeyButton) passkeyButton.addEventListener('click', async () => {
     passkeyButton.disabled = true;
@@ -331,7 +342,12 @@ async function startOwner() {
 
 function syncLabel(file) {
   if(!workspaceConnected)return file.syncState==='queued'?'Last known: pending PC save':'Last known file / PC connection unavailable';
-  return ({ synced: 'Synced to PC', cached: 'Cached snapshot', missing: 'Source missing - copy retained', queued: 'Waiting to save to PC' })[file.syncState] ?? '';
+  return ({ synced: 'Synced to PC', cached: 'Copy saved in PocketPC', missing: 'Source missing - copy retained', queued: 'Waiting to save to PC' })[file.syncState] ?? '';
+}
+
+function syncClass(file) {
+  if(!workspaceConnected)return 'offline-copy';
+  return file.syncState==='synced'?'sync-ok':file.syncState==='cached'?'saved-copy':'offline-copy';
 }
 
 function syncSummary() {
@@ -365,9 +381,8 @@ function lastSeenText(){
 function refreshWorkspaceConnectionLabels() {
   updateSyncSummary();
   const libraryMeta=app.querySelector('.library-result-meta span:last-child');
-  if(libraryMeta)libraryMeta.textContent=workspaceConnected?'Workspace copies':'Last-known metadata';
-  const details=app.querySelector('#sync-details');
-  if(details)details.innerHTML=syncDetails();
+  if(libraryMeta)libraryMeta.textContent=workspaceConnected?'Copies stored in PocketPC':'Last-known metadata';
+  refreshSyncPanels();
   refreshPcOverview();
   refreshPcReachability();
   for(const label of app.querySelectorAll('[data-file-sync]')){
@@ -375,7 +390,7 @@ function refreshWorkspaceConnectionLabels() {
     if(!file)continue;
     label.textContent=syncLabel(file);
     label.hidden=!label.textContent;
-    label.className=workspaceConnected&&file.syncState==='synced'?'sync-ok':'offline-copy';
+    label.className=syncClass(file);
   }
 }
 function setConnection(connected) {
@@ -471,11 +486,25 @@ function moveSaveControls(job) {
   return '<div class="actions"><select aria-label="Another PC folder" data-move-target="' + escape(job.id) + '"><option value="" disabled' + (!selected ? ' selected' : '') + '>Choose a folder</option>' + options + '</select><button class="secondary" data-move-save="' + escape(job.id) + '">Save there instead</button></div>';
 }
 
+function pcSaves() {
+  const freshness=workspaceConnected?'':'<p class="muted">Last-known save state. '+escape(lastSeenText())+'</p>';
+  return freshness+(state.jobs.length ? '<ul class="pc-saves">' + state.jobs.map(job => '<li><strong>' + escape(job.finalName || job.name) + '</strong><small class="' + (job.state === 'saved' ? 'sync-ok' : 'offline-copy') + '">' + escape(job.folder) + ' / ' + escape(job.state === 'saved' ? 'Saved to PC' : job.error || 'Waiting for the selected PC folder') + '</small>' + moveSaveControls(job) + '</li>').join('') + '</ul>' : '<p class="muted">No PC saves yet.</p>');
+}
+
+function refreshSyncPanels() {
+  for(const [selector,markup] of [['#pc-saves',pcSaves],['#sync-details',syncDetails]]){
+    const panel=app.querySelector(selector);
+    if(!panel)continue;
+    const focused=captureWorkspaceFocus(panel);
+    panel.innerHTML=markup();
+    restoreWorkspaceFocus(panel,focused,app.querySelector('.dock [aria-current="page"]'));
+  }
+}
+
 function syncDetails() {
   const sync = state.sync;
-  const saves = state.jobs.length ? '<h3>PC saves</h3><ul class="pc-saves">' + state.jobs.map(job => '<li><strong>' + escape(job.finalName || job.name) + '</strong><small class="' + (job.state === 'saved' ? 'sync-ok' : 'offline-copy') + '">' + escape(job.folder) + ' / ' + escape(job.state === 'saved' ? 'Saved to PC' : job.error || 'Waiting for the selected PC folder') + '</small>' + moveSaveControls(job) + '</li>').join('') + '</ul>' : '';
   const freshness=workspaceConnected?'':'<p class="muted">Last-known folder and save state. '+escape(lastSeenText())+'</p>';
-  if (!sync.configured) return freshness+'<p>Choose a folder on your PC to enable synchronization. Synced data stays in PocketPC.</p>' + saves;
+  if (!sync.configured) return freshness+'<p>Choose a folder on your PC to enable synchronization. Synced data stays in PocketPC.</p>';
   const folders = sync.folders ?? [sync];
   return freshness+`<div class="sync-folders">${folders.map(folder => {
     const when = folder.lastScan ? new Date(folder.lastScan).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Waiting for scan';
@@ -485,8 +514,7 @@ function syncDetails() {
   }).join('')}</div>
     ${sync.exclusions?.length ? '<h3>Paused folders</h3><div class="sync-folders">' + sync.exclusions.map(folder => '<div class="sync-folder"><strong>' + escape(folder.folder) + '</strong><button class="secondary" data-include-folder="' + escape(folder.id) + '">Resume folder</button></div>').join('') + '</div>' : ''}
     ${sync.discoveryLimited ? '<p class="muted">Folder or live-file discovery limit reached. Some entries are not included.</p>' : ''}
-    <p>${sync.writeback ? 'Save to PC is enabled. Files are written as new copies, never overwritten.' : 'Read-only mode. Files are not written to Windows.'}</p>
-    ${saves}`;
+    <p>${sync.writeback ? 'Save to PC is enabled. Files are written as new copies, never overwritten.' : 'Read-only mode. Files are not written to Windows.'}</p>`;
 }
 
 function systemOverview() {
@@ -553,13 +581,13 @@ function pcDashboard(){
       <div class="pc-hero-top"><span class="pc-hero-symbol">${icon('pc')}</span><div><h2>Home PC</h2><p>Personal workspace</p></div><span id="pc-reachability" class="pc-reachability" data-tone="${!workspaceConnected?'offline':lastWorkspaceRefresh?'online':'waiting'}">${pcReachability()}</span></div>
       <div class="pc-hero-meta"><div><small>Synchronization</small><strong id="sync-summary">${escape(syncSummary())}</strong></div><div><small>Connection freshness</small><strong id="pc-last-verified">${escape(lastSeenText())}</strong></div></div>
     </section>
+    <section class="pc-detail-panel pc-saves-returns"><h2>PC saves &amp; returns</h2><div id="pc-saves">${pcSaves()}</div><h3>Returns</h3><div id="activity">${activity()}</div></section>
     <section class="pc-quota"><div class="section-title"><h2>Workspace storage</h2></div><div id="pc-storage-overview">${workspaceStorageOverview()}</div></section>
     ${settings}
     <div class="pc-details">
       <section class="pc-detail-panel"><h2>PC overview</h2><div id="system-overview">${systemOverview()}</div>
       ${state.shared&&state.sync.configured?'<div class="pc-detail-actions"><button class="secondary" data-disk-capacity>PC disk space</button><button class="secondary" data-pc-copies>PC copy jobs</button></div>':''}</section>
-      <section class="pc-detail-panel"><h2>Approved folders &amp; saves</h2><div id="sync-details">${syncDetails()}</div></section>
-      <section class="pc-detail-panel"><h2>Returns</h2><div id="activity">${activity()}</div></section>
+      <section class="pc-detail-panel"><h2>Approved folders</h2><div id="sync-details">${syncDetails()}</div></section>
       <section class="pc-detail-panel"><h2>About PocketPC</h2><p class="project-credit-inline">PocketPC · Originally developed by danuiipro.</p><a href="https://github.com/danuiipro/PocketPC" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Source and license (AGPL-3.0)</a></section>
     </div>
   </div>`;
@@ -572,15 +600,25 @@ async function refreshSystem(snapshot) {
   refreshPcOverview();
 }
 
+function emptyFiles() {
+  if (!state.sync.liveBrowse) return '<p class="empty">No matching files.</p>';
+  const filtered = state.query.trim() || state.favoriteOnly || state.category !== 'all';
+  const title = filtered ? 'No matching files.' : 'No copies stored in PocketPC here yet.';
+  const note = 'Files on your PC are not copied here automatically.';
+  // Home already has its own buttons for opening PC files.
+  if (state.page === 'Home') return '<p class="empty">' + title + ' ' + note + '</p>';
+  return '<div class="empty live-empty"><p><strong>' + title + '</strong> ' + note + '</p><button class="primary" id="empty-live-files" data-live-files data-from-view>Browse PC live</button></div>';
+}
+
 function fileRows(list, choose = false) {
-  if (!list.length) return '<p class="empty">No matching files.</p>';
+  if (!list.length) return emptyFiles();
   return list.map(file => `
     <article class="file-row">
       <button class="file-open" data-${choose ? 'select-drop' : 'preview'}="${file.id}" ${choose ? 'aria-pressed="' + state.selected.has(file.id) + '"' : ''}>
         ${choose ? '<span class="select-mark" aria-hidden="true">' + (state.selected.has(file.id) ? '✓' : '') + '</span>' : ''}
         <span class="file-icon type-${kind(file).toLowerCase()}">${kind(file)}</span>
         <span class="file-label"><strong>${file.favorite ? '<span class="file-star" aria-label="Favorite">★ </span>' : ''}${escape(file.name)}</strong><small>${escape(file.folder)}${file.offline ? ' <span class="offline-copy">· Waiting for PC</span>' : ''}</small>
-        <small data-file-sync="${escape(file.id)}" class="${workspaceConnected&&file.syncState==='synced'?'sync-ok':'offline-copy'}" ${syncLabel(file)?'':'hidden'}>${syncLabel(file)}</small></span>
+        <small data-file-sync="${escape(file.id)}" class="${syncClass(file)}" ${syncLabel(file)?'':'hidden'}>${syncLabel(file)}</small></span>
       </button>
       ${file.size ? `<span class="file-state">${size(file.size)}</span>` : ''}
       ${choose ? '' : `<button class="icon-btn" data-file-actions="${file.id}" aria-label="Actions for ${escape(file.name)}" title="File actions">•••</button>`}
@@ -603,7 +641,7 @@ function activity() {
 function nav() {
   return `<nav class="dock" aria-label="Workspace">${pageNames.filter(label => state.role !== "viewer" || label === "Files").map(label =>
     `<button data-page="${label}" ${state.page === label ? 'aria-current="page"' : ''}>
-    ${icon(icons[label])}<span>${label==='Home'?'Desktop':label}</span></button>`).join('')}</nav>`;
+    ${icon(icons[label])}<span>${label}</span></button>`).join('')}</nav>`;
 }
 
 function visibleFiles() {
@@ -623,6 +661,11 @@ function groupOf(file) {
   return 'documents';
 }
 
+function copyCount(count) {
+  if (!count && state.sync.liveBrowse) return 'Open live from PC';
+  return count + (count === 1 ? ' copy' : ' copies') + ' in PocketPC';
+}
+
 function folderNavigation() {
   const folders = [...new Set([...state.files.map(file => file.folder), ...(state.sync.folders ?? []).map(folder => folder.folder)])].filter(Boolean).sort();
   const parts = state.folder.split(' / ');
@@ -634,7 +677,7 @@ function folderNavigation() {
     const cards=children.map(folder=>{
       const count=state.files.filter(file=>file.folder===folder||file.folder.startsWith(folder+' / ')).length;
       const label=folder.split(' / ').pop();
-      return `<button class="library-location-card" data-folder="${escape(folder)}" title="${escape(folder)}" aria-pressed="false"><span class="library-folder-icon">${icon('files')}</span><span><strong>${escape(label)}</strong><small>${count} workspace ${count===1?'file':'files'}</small></span>${icon('next')}</button>`;
+      return `<button class="library-location-card" data-folder="${escape(folder)}" title="${escape(folder)}" aria-pressed="false"><span class="library-folder-icon">${icon('files')}</span><span><strong>${escape(label)}</strong><small>${copyCount(count)}</small></span>${icon('next')}</button>`;
     }).join('');
     return `<div class="folder-breadcrumb"><button class="text-btn" data-folder="">All files</button>${state.folder?'<span> / </span><strong>'+escape(state.folder)+'</strong>':''}</div>
       ${state.folder?`<button class="library-up text-btn" data-folder="${escape(parent)}">${icon('back')} Up one level</button>`:''}
@@ -661,7 +704,7 @@ const libraryCategories=[['all','All'],['documents','Docs'],['images','Images'],
 function filesLibrary(){
   const ownerActions=state.role==='owner';
   return `<div class="library-explorer">
-    <label class="search library-search"><span class="sr-only">Search workspace files</span>${icon('search')}<input id="search" placeholder="Search workspace files" value="${escape(state.query)}" autocomplete="off"></label>
+    <label class="search library-search"><span class="sr-only">Search files stored in PocketPC</span>${icon('search')}<input id="search" placeholder="Search files in PocketPC" value="${escape(state.query)}" autocomplete="off"></label>
     <div class="library-actions">${ownerActions?`<button class="primary" data-add>${state.sync.targetReady?'Send to my PC':'Add files'}</button>${state.shared?'<button class="secondary" data-storage>Sync & storage</button>':''}`:''}
     ${state.sync.liveBrowse?'<button class="secondary" data-live-files>Browse PC live</button>':''}
     ${ownerActions?'<button class="secondary" data-new-note>New note</button>':''}
@@ -671,7 +714,7 @@ function filesLibrary(){
       <div class="section-title"><h2 id="library-heading">${state.folder?escape(state.folder.split(' / ').pop()):'Workspace files'}</h2><label class="library-sort"><span class="sr-only">Sort files</span><select id="sort">${[['name','Name'],['recent','Recently added'],['size','Largest'],['type','Type']].map(([key,label])=>`<option value="${key}" ${state.sort===key?'selected':''}>Sort: ${label}</option>`).join('')}</select></label></div>
       <div class="library-toolbar"><div class="library-filters" aria-label="File type">${libraryCategories.map(([key,label])=>`<button data-file-category="${key}" aria-pressed="${state.category===key}">${label}</button>`).join('')}</div>
       <div class="library-view-controls"><button class="secondary library-favorites" data-favorites aria-pressed="${state.favoriteOnly}">Favorites</button><button class="secondary library-mode" data-file-layout="list" aria-label="List view" title="List view" aria-pressed="${state.fileLayout==='list'}"><span class="library-list-icon" aria-hidden="true"></span></button><button class="secondary library-mode" data-file-layout="grid" aria-label="Grid view" title="Grid view" aria-pressed="${state.fileLayout==='grid'}"><span class="library-grid-icon" aria-hidden="true"></span></button></div></div>
-      <div class="library-result-meta"><span id="result-count" role="status" aria-live="polite">${visibleFiles().length} files</span><span>${workspaceConnected?'Workspace copies':'Last-known metadata'}</span></div>
+      <div class="library-result-meta"><span id="result-count" role="status" aria-live="polite">${visibleFiles().length} files</span><span>${workspaceConnected?'Copies stored in PocketPC':'Last-known metadata'}</span></div>
       <div id="file-list" class="${state.fileLayout==='grid'?'library-grid':''}">${fileRows(visibleFiles())}</div>
     </section>
   </div>`;
@@ -683,11 +726,12 @@ function desktopWallpaper(){
 function desktopContinue(){
   const opened=byId(lastOpened);
   const file=opened&&!opened.offline?opened:state.files.find(item=>!item.offline);
+  if(!file&&state.sync.liveBrowse)return '<div class="desktop-continue-empty"><span class="desktop-document-mark">'+icon('files')+'</span><div><h3>Your files are on the PC</h3><p>Open them live. Nothing is copied into PocketPC until you choose to.</p><button class="primary" id="continue-live-files" data-live-files>Browse PC live '+icon('next')+'</button></div></div>';
   if(!file)return '<div class="desktop-continue-empty"><span class="desktop-document-mark">'+icon('files')+'</span><div><h3>No recently opened file</h3><p>Open an approved PC file to continue working here.</p><button class="primary" data-page="Files">Browse files '+icon('next')+'</button></div></div>';
   const type=escape(kind(file)),status=syncLabel(file);
   return `<div class="desktop-continue-file"><div class="desktop-continue-copy"><p class="desktop-file-kicker">${opened?.id===file.id?'Last opened':'Available file'} / ${type}</p>
     <h3>${escape(file.name)}</h3><p>${escape(file.folder)}${Number.isFinite(file.size)?' / '+size(file.size):''}</p>
-    <small data-file-sync="${escape(file.id)}" class="${workspaceConnected&&file.syncState==='synced'?'sync-ok':'offline-copy'}" ${status?'':'hidden'}>${escape(status)}</small>
+    <small data-file-sync="${escape(file.id)}" class="${syncClass(file)}" ${status?'':'hidden'}>${escape(status)}</small>
     <div class="actions"><button class="primary resume-file" data-preview="${escape(file.id)}">${icon('next')} Open file</button><button class="secondary" data-drop="${escape(file.id)}" aria-label="Drop ${escape(file.name)} from Continue">${icon('drop')} Drop copy</button></div></div>
     <div class="desktop-document-mark" aria-hidden="true"><span class="file-icon type-${type.toLowerCase()}">${type}</span></div></div>`;
 }
@@ -699,7 +743,7 @@ function desktopLocations(){
   return locations.map((folder,index)=>{
     const count=state.files.filter(file=>file.folder===folder||file.folder.startsWith(folder+' / ')).length;
     const label=folder.split(' / ').pop();
-    return `<button class="desktop-location" data-project="${escape(folder)}" title="${escape(folder)}"><span class="desktop-folder-tile" data-tile="${index}">${icon('files')}</span><strong>${escape(label)}</strong><small>${count} workspace ${count===1?'file':'files'}</small></button>`;
+    return `<button class="desktop-location" data-project="${escape(folder)}" title="${escape(folder)}"><span class="desktop-folder-tile" data-tile="${index}">${icon('files')}</span><strong>${escape(label)}</strong><small>${copyCount(count)}</small></button>`;
   }).join('');
 }
 function desktopHome(){
@@ -718,7 +762,7 @@ function desktopHome(){
 }
 function desktopHeading(){
   const date=new Intl.DateTimeFormat(undefined,{weekday:'short',day:'numeric',month:'long'}).format(new Date());
-  return `<header class="workspace-head desktop-heading"><div class="page-title"><p class="page-kicker">${escape(date)}</p><h1>Home PC<span aria-hidden="true" class="desktop-dot">.</span></h1><p id="sync-summary" class="desktop-sync" data-tone="${desktopStatusTone()}">${escape((workspaceConnected?'Connected / ':'')+syncSummary())}</p></div><div class="desktop-heading-actions"><button class="desktop-pc-detail" data-page="My PC">${icon('pc')} PC details</button><button class="desktop-pc-detail" data-page="Drop">${icon('drop')} New Drop</button></div></header>`;
+  return `<header class="workspace-head desktop-heading"><div class="page-title"><p class="page-kicker">${escape(date)}</p><h1>Home PC<span aria-hidden="true" class="desktop-dot">.</span></h1><p id="sync-summary" class="desktop-sync" data-tone="${desktopStatusTone()}">${escape((workspaceConnected?'Connected / ':'')+syncSummary())}</p></div><div class="desktop-heading-actions"><button class="desktop-pc-detail" data-page="My PC">${icon('pc')} PC details</button><button class="desktop-pc-detail" data-page="Drop">${icon('drop')} Send with Drop</button></div></header>`;
 }
 
 function renderOwner() {
@@ -731,10 +775,10 @@ function renderOwner() {
     Drop: `<section class="library-view drop-workspace">
       <div class="drop-mode-bar" aria-label="Transfer mode"><span aria-current="page">${icon('drop')} Send</span>
       <a href="${receiverPath}">${icon('inbox')} Receive</a><button data-drop-returns>Returns</button></div>
-      <div class="drop-intro"><div class="drop-intro-symbol">${icon('drop')}</div><div><h2>Send to another device</h2><p>Send workspace copies with a recipient code or guest link. No app or account needed.</p></div></div>
+      <div class="drop-intro"><div class="drop-intro-symbol">${icon('drop')}</div><div><h2>Send to another device</h2><p>Drop sends a copy to another device with a six-digit code or a guest link. No app or account needed.</p></div></div>
       <div class="drop-utilities"><button class="secondary" data-receive-address>${icon('link')} Receiver address</button><button class="secondary" data-request-drop>${icon('inbox')} Request a Drop</button><button class="secondary" data-transfer-center>Shares &amp; history</button></div>
       ${scannedRecipient?'<p class="pairing-ready" role="status">Receiver QR scanned. Choose your files, review the code, then send.</p>':''}
-      <section class="drop-picker" aria-label="Choose workspace files">${search(true)}</section><p class="drop-copy-note">${icon('check')} Copies only. Original PC files stay unchanged.</p></section>`,
+      <section class="drop-picker" aria-label="Choose files to send">${search(true)}</section><p class="drop-copy-note">${icon('check')} Copies only. Original PC files stay unchanged.</p></section>`,
     'My PC': pcDashboard(),
   };
   app.className = 'owner';
@@ -758,7 +802,7 @@ function captureWorkspaceFocus(scope){
   const active=document.activeElement;
   if(!scope?.contains(active)||active===scope)return null;
   if(active.id)return {id:active.id};
-  for(const key of ['page','project','folder','preview','fileActions','selectDrop','approve','download','fileLayout','fileCategory','favorites','storage','devices','connection','passkeys','vault','audit','disconnect']){
+  for(const key of ['page','project','folder','preview','fileActions','selectDrop','approve','download','fileLayout','fileCategory','favorites','storage','devices','connection','passkeys','vault','audit','disconnect','liveFiles','recentPc','receiveAddress','requestDrop','transferCenter','dropReturns','moveSave','moveTarget','excludeFolder','includeFolder']){
     if(key in active.dataset)return {key,value:active.dataset[key]};
   }
   return null;
@@ -766,7 +810,7 @@ function captureWorkspaceFocus(scope){
 function restoreWorkspaceFocus(scope,saved,fallback){
   if(!saved||!scope)return;
   const target=saved.id?[...scope.querySelectorAll('[id]')].find(el=>el.id===saved.id):
-    [...scope.querySelectorAll('button,a')].find(el=>el.dataset[saved.key]===saved.value);
+    [...scope.querySelectorAll('button,a,select')].find(el=>el.dataset[saved.key]===saved.value);
   const next=target?.getClientRects().length&&!target.disabled?target:fallback;
   next?.focus({preventScroll:true});
 }
@@ -858,13 +902,18 @@ function drop(file) {
 
 function dropFiles(files) {
   if (!files.length) return;
-  openDialog(`<div class="drop-dialog-heading"><span class="page-kicker">Review delivery</span><h2>Send to another device</h2></div><p>Selected: ${files.length} file(s) · ${size(files.reduce((total,file)=>total+(file.size||0),0))}. Send copies; the originals stay in your workspace.</p><div class="drop-selection">${files.map(file => `<div class="resume-file dialog-file"><span class="file-icon type-${kind(file).toLowerCase()}">${kind(file)}</span>
-    <span class="file-label"><strong>${escape(file.name)}</strong><small>${escape(file.folder)}</small></span></div>`).join('')}</div>
-    <div class="drop-recipient-guide"><h3>Browser recipient</h3><ol><li>Open the receiver address on the other device.</li><li>Scan its QR with your phone camera or enter the six-digit code below.</li></ol><p>Sending requires your confirmation. No receiver login is required.</p></div><form id="pair"><label for="code">Recipient code</label>
+  const address = location.origin + '/receive';
+  openDialog(`<div class="drop-dialog-heading"><span class="page-kicker">Review delivery</span><h2>Send to another device</h2></div><p>Selected: ${files.length} file(s) · ${size(files.reduce((total,file)=>total+(file.size||0),0))}. Send copies; the originals stay where they are.</p>
+    <section class="drop-recipient-guide" aria-labelledby="drop-step-one"><h3 id="drop-step-one">1. Open this address on the other device</h3>
+    <textarea id="receiver-address" class="address-field" readonly rows="${Math.max(2, Math.ceil(address.length / 26))}" aria-label="Receiver address">${escape(address)}</textarea>
+    <button class="secondary" data-copy-address>Copy receiver address</button>
+    <p>Or scan this with the other device's camera:</p>${shareQr(address,'Receiver page QR')}</section>
+    <form id="pair"><h3>2. Enter the code it shows</h3><p class="muted">You can instead scan the QR on that page with your phone camera. Sending requires your confirmation. No receiver login is required.</p><label for="code">Recipient code</label>
     <div class="actions pair-actions"><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="off" placeholder="6-digit code" value="${escape(scannedRecipient??'')}">
     <button class="primary" type="submit">Send ${files.length === 1 ? 'copy' : 'files'}</button></div><p role="alert"></p></form>
-    <div class="drop-address-block"><label for="receiver-address">Receiver address</label><input id="receiver-address" readonly value="${escape(location.origin+'/receive')}" aria-label="Receiver address"><div class="actions transfer-options"><button class="secondary" data-copy-address>Copy receiver address</button>
-    </div></div>${files.length === 1 ? `<div class="drop-other-method"><div><h3>Guest link</h3><p>Share one file with a temporary link that expires after 10 minutes.</p></div><button class="secondary" data-share="${files[0].id}">${icon('link')} Create guest link</button></div>` : ''}`);
+    <div class="drop-selection">${files.map(file => `<div class="resume-file dialog-file"><span class="file-icon type-${kind(file).toLowerCase()}">${kind(file)}</span>
+    <span class="file-label"><strong>${escape(file.name)}</strong><small>${escape(file.folder)}</small></span></div>`).join('')}</div>
+    ${files.length === 1 ? `<div class="drop-other-method"><div><h3>Guest link</h3><p>Share one file with a temporary link that expires after 10 minutes.</p></div><button class="secondary" data-share="${files[0].id}">${icon('link')} Create guest link</button></div>` : ''}`, { focusHeading: true });
   workingForm('#pair', async form => {
     const query = new URLSearchParams();
     for (const file of files) query.append('file', file.id);
@@ -1281,20 +1330,44 @@ async function liveBrowser() {
   const result = await api('live?' + query, {}, true);
   liveSearch.offset = result.offset;
   currentLiveFiles = result.files;
-  const folders = state.sync.folders ?? [];
-  openDialog(`<h2>Live PC files</h2><p>Browse approved folders without caching every file. Open files from approved PC folders, send copies to other devices, or download directly. A Drop prepares the selected copy on the PC, not on your phone.</p>${state.role !== "viewer" && state.sync.targets?.length ? '<button class="secondary" data-pc-copies>PC copy jobs</button>' : ''}
+  const folders = (state.sync.folders ?? []).filter(folder => folder.state !== 'paused');
+  const categories = [['all','All types'],['documents','Documents'],['images','Images'],['media','Audio & video'],['archives','Archives']];
+  const sorts = [['name','Filename'],['recent','Recently modified'],['size','Largest first']];
+  const options = (list, selected) => list.map(([key,label]) => '<option value="' + escape(key) + '"' + (key === selected ? ' selected' : '') + '>' + escape(label) + '</option>').join('');
+  const active = [liveSearch.q ? '"' + liveSearch.q + '"' : '', folders.find(folder => folder.id === liveSearch.folder)?.folder,
+    liveSearch.category !== 'all' ? categories.find(([key]) => key === liveSearch.category)?.[1] : '',
+    liveSearch.sort !== 'name' ? sorts.find(([key]) => key === liveSearch.sort)?.[1] : ''].filter(Boolean).join(', ');
+  openDialog(`<h2>Live PC files</h2><p class="muted">Opened from your PC. Nothing is stored in PocketPC unless you choose it.</p>
+    <details id="live-filters" class="live-filters"><summary>Search and filters${active ? '<small>' + escape(active) + '</small>' : ''}</summary>
     <form id="live-search"><label for="live-query">Search</label><input id="live-query" name="q" value="${escape(liveSearch.q)}" placeholder="Search filenames">
-    <label for="live-folder">Folder</label><select id="live-folder" name="folder"><option value="">All folders</option>${folders.filter(folder => folder.state !== 'paused').map(folder => '<option value="' + escape(folder.id) + '"' + (folder.id === liveSearch.folder ? ' selected' : '') + '>' + escape(folder.folder) + '</option>').join('')}</select>
-    <label for="live-category">File type</label><select id="live-category" name="category">${[['all','All types'],['documents','Documents'],['images','Images'],['media','Audio & video'],['archives','Archives']].map(([key,label])=>'<option value="'+key+'"'+(liveSearch.category===key?' selected':'')+'>'+label+'</option>').join('')}</select>
-    <label for="live-sort">Sort</label><select id="live-sort" name="sort">${[['name','Filename'],['recent','Recently modified'],['size','Largest first']].map(([key,label])=>'<option value="'+key+'"'+(liveSearch.sort===key?' selected':'')+'>'+label+'</option>').join('')}</select>
-    <p role="alert"></p><button class="primary" type="submit">Search / refresh</button></form>
+    <label for="live-folder">Folder</label><select id="live-folder" name="folder">${options([['', 'All folders'], ...folders.map(folder => [folder.id ?? '', folder.folder])], liveSearch.folder)}</select>
+    <label for="live-category">File type</label><select id="live-category" name="category">${options(categories, liveSearch.category)}</select>
+    <label for="live-sort">Sort</label><select id="live-sort" name="sort">${options(sorts, liveSearch.sort)}</select>
+    <p role="alert"></p><button class="primary" type="submit">Search / refresh</button></form></details>
     <p class="muted">${result.total ? result.offset + 1 : 0}–${result.offset + result.files.length} of ${result.total} files</p>
-    <div class="live-results">${result.files.map(file => `<div class="live-result"><div><strong>${escape(file.name)}</strong><small>${escape(file.folder)} · ${size(file.size)} · ${escape(new Date(file.modified).toLocaleDateString())}</small></div><div class="actions">${livePreviewAllowed(file) ? '<button class="secondary" data-live-preview="' + escape(file.id) + '">Preview</button>' : ''}<button class="secondary" data-live-download="${escape(file.id)}">Download</button>${state.role === "viewer" ? "" : `<button class="secondary" data-live-share="${escape(file.id)}">Share link</button>`}${state.role !== "viewer" && state.sync.targets?.length ? `<button class="secondary" data-live-copy="${escape(file.id)}">Copy on PC</button>` : ""}${state.role !== "viewer" && file.snapshotAllowed ? '<button class="secondary" data-live-drop="' + escape(file.id) + '">Drop to another device</button><button class="secondary" data-live-cache="' + escape(file.id) + '">Keep workspace copy</button>' : ''}</div></div>`).join('') || '<p>No matching live files. Try again after the scan completes.</p>'}</div>
-    <div class="actions">${result.offset > 0 ? '<button class="secondary" data-live-page="' + Math.max(0, result.offset - 100) + '">Previous</button>' : ''}${result.offset + result.files.length < result.total ? '<button class="secondary" data-live-page="' + (result.offset + 100) + '">Next</button>' : ''}</div>`);
+    <div class="live-results">${result.files.map(liveRow).join('') || '<p>No matching live files. Try again after the scan completes.</p>'}</div>
+    <div class="actions">${result.offset > 0 ? '<button class="secondary" data-live-page="' + Math.max(0, result.offset - 100) + '">Previous</button>' : ''}${result.offset + result.files.length < result.total ? '<button class="secondary" data-live-page="' + (result.offset + 100) + '">Next</button>' : ''}${state.role !== "viewer" && state.sync.targets?.length ? '<button class="secondary" data-pc-copies>PC copy jobs</button>' : ''}</div>
+    <details class="live-about"><summary>About live PC files</summary><p>Browse approved folders without caching every file. Open files from approved PC folders${state.role === 'viewer' ? ' or download them directly.' : ', send copies to other devices, or download directly. A Drop prepares the selected copy on the PC, not on your phone.'}</p></details>`);
   workingForm('#live-search', async form => {
     liveSearch = { q: form.get('q'), folder: form.get('folder'), offset: 0, category:form.get('category'),sort:form.get('sort') };
     await liveBrowser();
   });
+}
+
+// Two everyday actions stay visible; the rest sit behind a native "More" disclosure.
+function liveRow(file) {
+  const id = escape(file.id);
+  const main = (livePreviewAllowed(file) ? '<button class="secondary" data-live-preview="' + id + '">Preview</button>' : '') +
+    '<button class="secondary" data-live-download="' + id + '">Download</button>';
+  let more = '';
+  if (state.role !== 'viewer') {
+    if (file.snapshotAllowed) more += '<button class="secondary" data-live-drop="' + id + '">Drop to another device</button>';
+    more += '<button class="secondary" data-live-share="' + id + '">Share link</button>';
+    if (state.sync.targets?.length) more += '<button class="secondary" data-live-copy="' + id + '">Copy on PC</button>';
+    if (file.snapshotAllowed) more += '<button class="secondary" data-live-cache="' + id + '">Keep a copy in PocketPC</button>';
+  }
+  return '<div class="live-result"><div><strong>' + escape(file.name) + '</strong><small>' + escape(file.folder) + ' · ' + size(file.size) + ' · ' + escape(new Date(file.modified).toLocaleDateString()) + '</small></div><div class="actions">' + main +
+    (more ? '<details class="live-more"><summary class="secondary">More<span class="sr-only"> actions for ' + escape(file.name) + '</span></summary><div class="actions">' + more + '</div></details>' : '') + '</div></div>';
 }
 
 function liveCopyForm(file) {
@@ -1536,9 +1609,8 @@ async function refreshSync(snapshot, snapshotJobs) {
   if (add) add.textContent = next.targetReady ? 'Send to my PC' : 'Add files';
   const newFolderButton = app.querySelector('[data-new-folder]');
   if (newFolderButton) newFolderButton.hidden = !next.targetReady;
-  const details = app.querySelector('#sync-details');
   updateSyncSummary();
-  if (details) details.innerHTML = syncDetails();
+  refreshSyncPanels();
   const locations=app.querySelector('#desktop-locations-list');
   if(locations){
     const markup=desktopLocations();
@@ -1627,6 +1699,12 @@ async function onClick(event) {
     await liveBrowser();
   } else if ('liveFiles' in data) {
     liveSearch = { q: '', folder: '', offset: 0, category:'all',sort:'name' };
+    if ('fromView' in data) {
+      // Carry the current search, folder and type over to the PC catalog.
+      liveSearch.q = state.query.trim();
+      liveSearch.folder = (state.sync.folders ?? []).find(folder => folder.state !== 'paused' && folder.folder === state.folder)?.id ?? '';
+      liveSearch.category = state.category;
+    }
     await liveBrowser();
   } else if ('livePage' in data) {
     liveSearch.offset = Number(data.livePage);
@@ -1677,7 +1755,7 @@ async function onClick(event) {
     button.disabled = true;
     try {
       await api('live/' + data.liveCache + '/cache', { method: 'POST' }, true);
-      message('Snapshot saved to your workspace. Open Files or Drop to use it.');
+      message('Copy saved in PocketPC. Open Files or Drop to use it.');
       await refreshFiles();
     } finally { button.disabled = false; }
   } else if ('copyAddress' in data) {
@@ -1981,14 +2059,14 @@ async function start() {
   const phoneLink = document.querySelector('.phone-link');
   if (params.has('phone') && path === '/') {
     phoneLink.href = '/';
-    phoneLink.textContent = 'Desktop workspace';
+    phoneLink.textContent = 'Full-size workspace';
+    phoneLink.hidden = false;
     return phonePreview();
   }
   if (embedded) {
     document.documentElement.dataset.embedded = '';
     document.querySelector('.brand').href = '/?embedded=1';
   }
-  if (path !== '/' || embedded) phoneLink.hidden = true;
   if (path !== '/') { other.href = path === '/receive' ? sendPath : embedded ? '/?embedded=1' : '/'; other.textContent = path === '/receive' ? 'Send from workspace' : 'Open workspace'; }
   if (path === '/request') { other.hidden = true; return renderRequest(); }
   if (path === '/guest') return renderGuest();
