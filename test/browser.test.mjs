@@ -1,9 +1,12 @@
 import { fixtureDirectory, fixturePort } from './fixtures.mjs';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
+import fsp from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdir, writeFile, readFile, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve, relative } from 'node:path';
+import { join, resolve, relative, dirname } from 'node:path';
 import { spawn,spawnSync } from 'node:child_process';
 import { AuthStore } from '../auth.ts';
 import { once } from 'node:events';
@@ -221,6 +224,40 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     assert.equal(await evaluate('document.querySelector("#sync-summary").textContent.includes("connection unavailable")'),false);
     assert.equal(await evaluate('document.querySelector("#sync-summary").dataset.tone'),'online');
 
+    // A return refused by a folder without safe publication can be moved from the screen.
+    await click('[data-page="My PC"]');
+    const realLink=fsp.link;
+    mock.method(fsp,'link',async(from,to)=>{
+      if(dirname(String(to))===folder)throw Object.assign(new Error('EPERM'),{code:'EPERM'});
+      return realLink(from,to);
+    });
+    syncBuiltinESMExports();
+    const saves=new DatabaseSync(process.env.POCKETPC_DB);
+    try{
+      const blocked=scanner.targets().find(target=>!target.folder.endsWith('Projects'));
+      saves.prepare('INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)').run('move-fixture',null,'moved-return.txt','Added files','text/plain',Buffer.from('moved return'));
+      saves.prepare('INSERT INTO write_jobs (id, fileId, source, identity, folder) VALUES (?, ?, ?, ?, ?)')
+        .run('move-job','move-fixture',blocked.source,blocked.identity,blocked.folder);
+      await until(()=>exists('[data-move-save="move-job"]'),'blocked save offers another folder',20000);
+      assert.equal(await evaluate('document.querySelector("#sync-details").textContent.includes("cannot save safely")'),true);
+      assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true,'blocked save fits a phone screen');
+      await until(()=>evaluate('(()=>{const button=document.querySelector(\'[data-move-save="move-job"]\');if(!button)return false;button.click();return true})()'),'move the blocked save');
+      await until(async()=>(await readFile(join(nested,'moved-return.txt'),'utf8'))==='moved return','moved save published',20000);
+      await assert.rejects(access(join(folder,'moved-return.txt')));
+      await until(()=>evaluate('!document.querySelector(\'[data-move-save="move-job"]\')'),'moved save leaves the blocked state',20000);
+    }finally{
+      mock.restoreAll();syncBuiltinESMExports();
+      await rm(join(nested,'moved-return.txt'),{force:true});
+      const ids=saves.prepare("SELECT id FROM files WHERE name='moved-return.txt'").all().map(row=>row.id);
+      saves.prepare("DELETE FROM write_jobs WHERE id='move-job'").run();
+      saves.prepare("DELETE FROM sync_entries WHERE relative_path='moved-return.txt'").run();
+      for(const id of ids){
+        saves.prepare('DELETE FROM sync_versions WHERE fileId=?').run(id);
+        saves.prepare('DELETE FROM files WHERE id=?').run(id);
+      }
+      saves.close();
+    }
+    await click('[data-page="Home"]');
 
     await click('[data-page="Files"]');
     await click('[data-live-files]');
