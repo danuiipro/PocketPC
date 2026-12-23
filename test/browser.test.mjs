@@ -143,10 +143,14 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await until(()=>evaluate('document.querySelector("#connection-result").innerText.includes("PC reachable")'),'connection checker retry');
     await call('Page.navigate', { url: origin });
     await until(() => exists('#sign-in'), 'sign-in form');
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".phone-link")).display'),'none','developer preview is not offered before sign-in');
+    assert.equal(await evaluate('document.querySelector(".sign-in-help").open'),false);
+    for(const hint of ['workspaceKey','.pocketpc','config.json','Setup PocketPC.cmd','recovery codes'])
+      assert.equal(await evaluate('document.querySelector(".sign-in-help").textContent.includes('+JSON.stringify(hint)+')'),true,'sign-in help: '+hint);
     await evaluate('document.querySelector("#workspace-key").value=' + JSON.stringify(key) + ';document.querySelector("#auth-code").value=' + JSON.stringify(recovery[0]) + ';document.querySelector("#sign-in").requestSubmit()');
     await until(() => exists('[data-page="Files"]'), 'workspace');
     // V6 shell: navigation points to real views, not prototype-only controls.
-    assert.equal(await evaluate('document.querySelector(".dock [data-page=Home]").textContent.trim()'),'Desktop');
+    assert.equal(await evaluate('document.querySelector(".dock [data-page=Home]").textContent.trim()'),'Home');
     assert.equal(await evaluate('document.querySelector(".dock [aria-current=page]").dataset.page'),'Home');
     assert.equal(await evaluate('getComputedStyle(document.querySelector(".workspace-tools")).display'),'flex');
     await click('[data-shell-search]');
@@ -160,7 +164,8 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     assert.equal(await evaluate('document.querySelector(".desktop-heading h1").textContent'),'Home PC.');
     assert.equal(await exists('.desk.free [data-item="w:drop"] [data-page="Drop"]'),true,'canvas with a Drop tile');
     assert.equal(await evaluate('[...document.querySelectorAll(".desk-item")].every(item=>item.querySelector(".desk-grip"))'),true,'every canvas item has a keyboard handle');
-    assert.equal(await exists('#desktop-continue-body [data-page="Files"]'),true,'honest empty continue state');
+    assert.equal(await exists('#desktop-continue-body [data-live-files]'),true,'empty continue state leads to PC files');
+    assert.equal(await evaluate('document.querySelector(".desktop-recent .file-list").textContent.includes("not copied here automatically")'),true);
     assert.equal(await exists('[data-project="PC / PC-files"]'),true,'actual approved root');
     assert.equal(await exists('.desktop-offline a[href="/offline-files"]'),true);
     assert.equal(await exists('.desktop-offline a[href="/offline"]'),true);
@@ -199,6 +204,29 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).position'),'fixed','touch landscape dock');
     await call('Emulation.setTouchEmulationEnabled',{enabled:false});
     await call('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:2,mobile:true});
+
+    // With on-demand access, an empty Files view leads to the PC files, keeps
+    // keyboard focus through a background re-render and carries the filter over.
+    await click('.dock [data-page="Files"]');
+    assert.equal(await exists('#file-list #empty-live-files'),true,'empty Files view offers PC files');
+    assert.equal(await evaluate('document.querySelector(".library-location-card small").textContent'),'Open live from PC');
+    await click('[data-file-category="images"]');
+    await evaluate('document.querySelector("#empty-live-files").focus();window.fixtureEmptyButton=document.activeElement');
+    const focusDb=new DatabaseSync(process.env.POCKETPC_DB);
+    try{
+      await evaluate('fetch("/api/files?name=focus-fixture.txt",{method:"POST",headers:{Authorization:"Bearer "+localStorage.getItem("pocketpc.owner")},body:"focus"}).then(r=>r.ok)');
+      await until(()=>evaluate('document.querySelector("#empty-live-files")!==window.fixtureEmptyButton'),'background refresh re-rendered Files');
+      assert.equal(await evaluate('document.activeElement.id'),'empty-live-files','empty-state button keeps focus across polling');
+    }finally{focusDb.prepare("DELETE FROM files WHERE name='focus-fixture.txt'").run();focusDb.close();}
+    await click('#empty-live-files');
+    await until(()=>exists('#live-filters'),'live catalog from empty state');
+    assert.equal(await evaluate('document.querySelector("#live-category").value'),'images');
+    assert.equal(await evaluate('document.querySelector("#live-filters").open'),false,'filters start collapsed');
+    assert.equal(await evaluate('document.querySelector("#live-filters summary").textContent.includes("Images")'),true,'active filter is visible while collapsed');
+    assert.equal(await evaluate('document.activeElement.id'),'dialog-title');
+    await evaluate('document.querySelector("#dialog").close()');
+    await click('[data-file-category="all"]');
+    await click('.dock [data-page="Home"]');
 
     // Simulate a temporary endpoint failure without disconnecting the real fixture.
     await evaluate(`window.fixtureFetch=window.fetch;window.fixtureFailedPolls=0;
@@ -252,13 +280,15 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
       assert.ok(projectsTarget);
       const encodedSelector = JSON.stringify(moveTargetSelector);
       const encodedTarget = JSON.stringify(projectsTarget.id);
+      assert.equal(await evaluate('document.querySelector(".pc-hero").nextElementSibling.matches(".pc-saves-returns")&&Boolean(document.querySelector(".pc-saves-returns #activity"))'),true,'saves and returns follow the status card');
       assert.equal(await evaluate('document.querySelector('+encodedSelector+').value'),'');
-      assert.equal(await evaluate('(()=>{const select=document.querySelector('+encodedSelector+'); if(select.options.length!==3)return false; select.value='+encodedTarget+'; select.dispatchEvent(new Event("change",{bubbles:true})); window.fixtureMoveSelector=select;return true})()'),true);
+      assert.equal(await evaluate('(()=>{const select=document.querySelector('+encodedSelector+'); if(select.options.length!==3)return false; select.value='+encodedTarget+'; select.dispatchEvent(new Event("change",{bubbles:true})); window.fixtureMoveSelector=select;select.focus();return true})()'),true);
       await delay(1100);
       await scanner.scan();
       await until(()=>evaluate('Boolean(window.fixtureMoveSelector)&&document.querySelector('+encodedSelector+')!==window.fixtureMoveSelector'),'PC save controls refreshed after selection',20000);
       assert.equal(await evaluate('document.querySelector('+encodedSelector+').value'),projectsTarget.id,'the selected folder survives the refresh');
-      assert.equal(await evaluate('document.querySelector("#sync-details").textContent.includes("cannot save safely")'),true);
+      assert.equal(await evaluate('document.activeElement===document.querySelector('+encodedSelector+')'),true,'PC save control keeps focus across the refresh');
+      assert.equal(await evaluate('document.querySelector("#pc-saves").textContent.includes("cannot save safely")'),true);
       assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true,'blocked save fits a phone screen');
       await until(()=>evaluate('(()=>{const button=document.querySelector(\'[data-move-save="move-job"]\');if(!button)return false;button.click();return true})()'),'move the blocked save');
       await until(async()=>(await readFile(join(nested,'moved-return.txt'),'utf8'))==='moved return','moved save published',20000);
@@ -283,6 +313,18 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await click('[data-page="Files"]');
     await click('[data-live-files]');
     await until(() => exists('[data-live-cache]'), 'live catalog');
+    await delay(300);
+    assert.equal(await evaluate('document.querySelector("#live-filters").open'),false);
+    assert.equal(await evaluate('document.querySelector(".live-result").getBoundingClientRect().top<innerHeight/2'),true,'first live file is near the top');
+    assert.equal(await evaluate('[...document.querySelector(".live-result > .actions").children].map(el=>el.tagName).join()'),'BUTTON,BUTTON,DETAILS');
+    assert.equal(await evaluate('document.querySelector(".live-more").open'),false);
+    assert.equal(await evaluate('document.querySelector(".live-more summary").textContent.includes("actions for")'),true,'More names its file');
+    await evaluate('document.querySelector(".live-more summary").focus()');
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13});
+    await until(()=>evaluate('document.querySelector(".live-more").open'),'keyboard opens More');
+    assert.equal(await evaluate('[...document.querySelectorAll(".live-more[open] button")].every(b=>b.getBoundingClientRect().height>=44)'),true);
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true,'live dialog fits');
     await evaluate('document.querySelector("#live-category").value="images";document.querySelector("#live-search").requestSubmit()');
     await until(()=>evaluate('document.querySelector(".live-results")?.innerText.includes("No matching")'),'live category filter');
     await evaluate('document.querySelector("#live-category").value="all";document.querySelector("#live-sort").value="recent";document.querySelector("#live-search").requestSubmit()');
@@ -321,6 +363,7 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await evaluate('document.querySelector("#dialog").close()');
     await click('[data-page="Files"]');
     await until(() => evaluate('document.body.innerText.includes("from-home.txt")'), 'synced file');
+    await until(()=>evaluate('[...document.querySelectorAll("#file-list .saved-copy")].some(el=>el.textContent==="Copy saved in PocketPC")'),'stored copy is labelled without a warning',20000);
     assert.equal(await evaluate('document.body.innerText.includes("Wing Layout.pdf")'), false);
     await click('.dock [data-page="Home"]');
     await until(()=>evaluate('document.querySelector(".desktop-recent").innerText.includes("from-home.txt")'),'real Home recent file');
@@ -720,7 +763,11 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     assert.match(await evaluate('document.querySelector("[data-send-selected]").textContent'), /2/);
     await click('[data-send-selected]');
     assert.equal(await evaluate('document.querySelector("#code").value'),receiver.code,'QR prefills the recipient code');
-    assert.equal(await exists('.drop-recipient-guide'),true);
+    assert.equal(await exists('.drop-recipient-guide .qr-symbol'),true,'address QR is step one');
+    assert.equal(await evaluate('document.querySelector("#receiver-address").value'),origin+'/receive');
+    assert.equal(await evaluate('(()=>{const a=document.querySelector("#receiver-address");return a.scrollHeight<=a.clientHeight+1&&a.scrollWidth<=a.clientWidth+1})()'),true,'receiver address is shown in full');
+    assert.equal(await evaluate('Boolean(document.querySelector("#receiver-address").compareDocumentPosition(document.querySelector("#code"))&Node.DOCUMENT_POSITION_FOLLOWING)'),true,'address comes before the code');
+    assert.equal(await evaluate('document.activeElement.id'),'dialog-title','send dialog opens at step one');
     assert.equal(await exists('#dialog [data-share]'),false,'guest links are single-file only');
     await evaluate('document.querySelector("#pair").requestSubmit()');
     await until(() => evaluate('!document.querySelector("#dialog").open'), 'sent batch');
@@ -1393,6 +1440,7 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     assert.equal(await exists('[data-live-cache]'),false);
     assert.equal(await exists('[data-live-drop]'),false);
     assert.equal(await exists('[data-live-copy]'),false);
+    assert.equal(await exists('.live-more'),false,'viewer has no extra live actions');
     // Shut down the actual PC host while the independent cloud host stays reachable.
     await scanner.stop();scanner=undefined;
     server.closeAllConnections();await new Promise(resolve=>server.close(resolve));server=undefined;

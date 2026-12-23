@@ -169,7 +169,7 @@ small { display: block; color: var(--muted); font-size: .8125rem; }
 .device-session > div { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
 .device-session > .passkey-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; max-width:55%; flex-shrink:0; gap:6px; }
 .approval-command { display:block; padding:12px; white-space:normal; overflow-wrap:anywhere; background:var(--tint); border:1px solid var(--line); border-radius:8px; }
-.live-results { display:grid; gap:6px; max-height:42vh; overflow:auto; }
+.live-results { display:grid; gap:6px; }
 .live-result { display:grid; gap:6px; padding:10px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .live-result > div:first-child { display:grid; gap:3px; }
 .live-result small { color:var(--muted); }
@@ -604,6 +604,32 @@ body:has(#app.owner) .skip-workspace:focus { transform:none; }
 @media (prefers-reduced-motion:reduce) {
   .skip-workspace,.shell-menu-panel,.pc-settings-rows,.library-grid { transition:none; animation:none; }
 }
+
+/* Plain disclosures: sign-in help, live filters and secondary file actions. */
+.sign-in-help { margin:12px 0; font-size:.875rem; }
+.sign-in-help summary,.live-filters summary,.live-about summary { min-height:44px; padding:11px 0; cursor:pointer; font-weight:650; }
+.sign-in-help ul { padding-left:20px; margin:6px 0; }
+.sign-in-help code { overflow-wrap:anywhere; }
+.live-filters { border-block:1px solid var(--line); margin-bottom:8px; }
+.live-filters summary small { display:inline; margin-left:8px; font-weight:400; }
+.live-filters form { padding-bottom:12px; }
+.live-filters :is(input,select) { width:100%; }
+.live-about { margin-top:8px; font-size:.875rem; }
+.live-more summary { list-style:none; cursor:pointer; }
+.live-more summary::-webkit-details-marker { display:none; }
+.live-more summary::after { content:'▾'; }
+.live-more[open] { flex-basis:100%; }
+.live-more[open] summary::after { content:'▴'; }
+.live-more > .actions { margin-top:8px; }
+.saved-copy { color:var(--muted); }
+.live-empty { display:grid; justify-items:start; gap:8px; }
+.live-empty p { margin:0; }
+.library-grid > .live-empty { grid-column:1/-1; }
+.address-field { display:block; width:100%; margin-bottom:8px; padding:8px 10px; resize:none; border:1px solid var(--control); border-radius:8px; background:var(--surface); color:var(--ink); font:600 1rem/1.4 var(--mono); overflow-wrap:anywhere; word-break:break-all; }
+.drop-recipient-guide .qr-card { width:min(176px,100%); margin-block:8px 0; }
+#pair h3 { font-size:.95rem; margin:0 0 6px; }
+.pc-saves-returns { grid-column:1/-1; }
+.pc-saves-returns h3 { font-size:.9rem; margin:14px 0 4px; }
 
 /* Discreet project attribution, separate from documents and workspace data. */
 .project-credit { max-width:1100px; margin:0 auto; padding:16px 20px; font-size:.8rem; line-height:1.55; color:var(--ink); text-align:center; }
