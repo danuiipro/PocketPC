@@ -158,7 +158,8 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     assert.equal(await evaluate('document.querySelector(".project-credit-inline + a").rel.includes("noreferrer")'),true,'source link does not disclose workspace referrer');
     await click('.dock [data-page="Home"]');
     assert.equal(await evaluate('document.querySelector(".desktop-heading h1").textContent'),'Home PC.');
-    assert.equal(await exists('.desktop-wallpaper'),true);
+    assert.equal(await exists('.desk.free [data-item="w:drop"] [data-page="Drop"]'),true,'canvas with a Drop tile');
+    assert.equal(await evaluate('[...document.querySelectorAll(".desk-item")].every(item=>item.querySelector(".desk-grip"))'),true,'every canvas item has a keyboard handle');
     assert.equal(await exists('#desktop-continue-body [data-page="Files"]'),true,'honest empty continue state');
     assert.equal(await exists('[data-project="PC / PC-files"]'),true,'actual approved root');
     assert.equal(await exists('.desktop-offline a[href="/offline-files"]'),true);
@@ -168,8 +169,8 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
       await delay(260); // let the actual shell transition finish before inspecting and capturing
       assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true,'shell overflow at '+width);
       assert.equal(await evaluate('Array.from(document.querySelectorAll(".dock button,.workspace-tools button:not([hidden])")).every(b=>{const r=b.getBoundingClientRect();return r.width>=44&&r.height>=44})'),true,'shell touch targets at '+width);
-      assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).position'),width<600?'fixed':'sticky');
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.dock [data-page=Files]')).color"),'rgb(195, 213, 218)');
+      assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).position'),'fixed','floating dock');
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.dock [data-page=Files]')).color"),'rgb(52, 70, 92)');
       if(process.env.PP_TEST_SCREENSHOTS&&width!==320){
         const shot=await call('Page.captureScreenshot',{format:'png'});
         await writeFile(join(process.env.PP_TEST_SCREENSHOTS,'stage29-2-empty-'+width+'.png'),Buffer.from(shot.data,'base64'));
@@ -332,6 +333,147 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await click('#desktop-continue-body .resume-file');
     await until(()=>evaluate('document.querySelector(".text-document")?.textContent==="Original synced content"'),'Continue opens exact last file');
     await click('[data-close-reader]');
+    const pcRoot=folder;
+    // Spatial desktop: a visual arrangement kept on this device only.
+    {
+      const at=selector=>evaluate('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');return [e.offsetLeft,e.offsetTop]})()');
+      const centre=selector=>evaluate('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');e.scrollIntoView({block:"center",behavior:"instant"});const r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()');
+      const mouse=(type,x,y)=>call('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+      const dragBy=async(selector,dx,dy)=>{const [x,y]=await centre(selector);await mouse('mousePressed',x,y);
+        for(const part of [.4,1])await mouse('mouseMoved',x+dx*part,y+dy*part);await mouse('mouseReleased',x+dx,y+dy);await delay(450);};
+      const key=async name=>{for(const type of ['rawKeyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:name,code:name,windowsVirtualKeyCode:{ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Tab:9,Escape:27}[name]});};
+      const reload=async()=>{await evaluate('window.fixtureOld=true');await call('Page.reload');await until(()=>evaluate('!window.fixtureOld&&Boolean(document.querySelector(".desk[data-ready] [data-preview]"))'),'desktop reloaded');
+        await evaluate('window.fixtureFetch=window.fetch');await delay(300);};
+      const desk=()=>evaluate('localStorage.getItem("pocketpc.desk")??""');
+      const folder='.desk-item[data-item^="f:"]';
+      const diskBefore=(await fsp.readdir(pcRoot,{recursive:true})).sort().join();
+      await delay(300);
+      const start=await at(folder);
+      await dragBy(folder+' .desk-open',96,40);
+      const moved=await at(folder);
+      assert.notDeepEqual(moved,start,'mouse drag moves a folder tile');
+      assert.equal(await evaluate('document.querySelector(".dock [aria-current=page]").dataset.page'),'Home','a drag does not open the folder');
+      assert.equal(/PC-files|from-home|project/.test(await desk()),false,'only hashes, ids and positions are stored');
+      await reload();
+      assert.deepEqual(await at(folder),moved,'position survives a reload');
+
+      await evaluate('document.querySelector('+JSON.stringify(folder+' .desk-grip')+').focus()');
+      await key('ArrowDown');
+      const nudged=await at(folder);
+      assert.equal(nudged[1],moved[1]+16,'arrow keys move an item');
+      // A background refresh rebuilds the canvas; keyboard focus must stay visible on the same handle.
+      await evaluate(`window.fixtureGrip=document.activeElement;window.fetch=async(url,...args)=>{const response=await window.fixtureFetch(url,...args);
+        if(!String(url).includes('/api/workspace-state'))return response;const body=await response.json();
+        body.files=[...body.files,{id:'desk-poll-fixture',name:'polled.txt',folder:'PC / PC-files',mime:'text/plain',size:1}];return new Response(JSON.stringify(body),{headers:{'Content-Type':'application/json'}})}`);
+      await until(()=>evaluate('!window.fixtureGrip.isConnected'),'canvas rebuilt by polling');
+      assert.equal(await evaluate('document.activeElement.matches(".desk-grip:focus-visible")&&document.activeElement.closest(".desk-item").dataset.item.startsWith("f:")'),true,'focus survives polling');
+      assert.equal(await evaluate('getComputedStyle(document.activeElement).outlineStyle'),'solid');
+      await evaluate('window.fixtureGrip=document.activeElement;window.fetch=window.fixtureFetch');
+      await until(()=>evaluate('!window.fixtureGrip.isConnected'),'fixture file removed');
+      await delay(300);
+
+      // Free and Ordered alternate without destroying the free arrangement.
+      const places=()=>evaluate('JSON.stringify([...document.querySelectorAll(".desk-item")].map(e=>[e.dataset.item,e.offsetLeft,e.offsetTop]).sort())');
+      const free=await places();
+      await click('[data-desk-mode="ordered"]');
+      assert.equal(await evaluate('document.querySelector(".desk").classList.contains("ordered")&&[...document.querySelectorAll(".desk-item")].every(e=>!e.style.left&&getComputedStyle(e).position==="relative")'),true,'ordered grid');
+      assert.equal(await evaluate('document.querySelector("[data-desk-mode=ordered]").getAttribute("aria-pressed")'),'true');
+      assert.equal(await exists('[data-desk-tidy]'),false,'Tidy belongs to Free mode');
+      await evaluate('(()=>{const s=document.querySelector("[data-desk-view]");s.value="list:name";s.dispatchEvent(new Event("change",{bubbles:true}))})()');
+      assert.equal(await evaluate('document.querySelector(".desk").classList.contains("list")'),true,'ordered list');
+      await reload();
+      assert.equal(await evaluate('document.querySelector(".desk").classList.contains("ordered")&&document.querySelector("[data-desk-view]").value'),'list:name','mode and sorting remembered');
+      await click('[data-desk-mode="free"]');await delay(300);
+      assert.equal(await places(),free,'free positions return exactly');
+      await click('[data-desk-tidy]');
+      assert.notEqual(await places(),free,'tidy rearranges once');
+      await click('[data-desk-undo]');
+      assert.equal(await places(),free,'tidy can be undone');
+
+      // Boards: a visual group, never a PC operation.
+      await click('[data-desk-new]');
+      assert.equal(await evaluate('document.querySelector("#dialog").innerText.includes("Nothing on your PC is moved, renamed, copied or changed")'),true,'the group explains that PC files stay put');
+      await evaluate('document.querySelector("#board-name").value="Bench";document.querySelector("#board-form").requestSubmit()');
+      await until(()=>exists('.desk-board[data-ready], .desk-board'),'board on canvas');
+      await delay(350);
+      const home=await at(folder);
+      const from=await centre(folder+' .desk-open');
+      const to=await evaluate('(()=>{const r=document.querySelector(".desk-board").getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()');
+      await dragBy(folder+' .desk-open',to[0]-from[0],to[1]-from[1]);
+      await until(()=>exists('.desk-board .group-item'),'folder dragged into board');
+      assert.equal(await exists(folder),false,'grouped folder leaves the canvas');
+      assert.equal((await desk()).includes('PC-files'),false);
+      assert.equal(await evaluate('document.querySelector(".group-area").classList.contains("ordered")'),true);
+      await click('.desk-board [data-board-mode="free"]');
+      await evaluate('document.querySelector(".desk-board [data-inner-grip]").focus()');
+      await key('ArrowRight');await key('ArrowDown');
+      const inside=await at('.group-item');
+      assert.deepEqual(inside,[16,16],'keyboard moves an item inside a free board');
+      await click('.desk-board [data-board-mode="ordered"]');
+      await click('.desk-board [data-board-mode="free"]');
+      assert.deepEqual(await at('.group-item'),inside,'board arrangement returns');
+      await click('[data-desk-mode="ordered"]');
+      assert.equal(await exists('.desk.ordered .group-area.free'),true,'free board inside the ordered view');
+      await reload();
+      assert.equal(await exists('.desk.ordered .group-area.free'),true,'board mode remembered');
+      await click('[data-desk-mode="free"]');
+      await click('.desk-board [data-board-mode="ordered"]');
+      assert.equal(await exists('.desk.free .group-area.ordered'),true,'ordered board on the free canvas');
+      for(const mode of ['ordered','free']){
+        await click('[data-desk-mode="'+mode+'"]');
+        await call('Emulation.setDeviceMetricsOverride',{width:320,height:800,deviceScaleFactor:1,mobile:true});await delay(300);
+        assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1&&[...document.querySelectorAll(".desk-item")].every(e=>e.getBoundingClientRect().right<=innerWidth+1)'),true,mode+' desktop at 320px');
+        await call('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:2,mobile:true});await delay(300);
+      }
+      await click('.board-title');
+      await click('#dialog [data-desk-open]');
+      assert.equal(await evaluate('document.querySelector(".dock [aria-current=page]").dataset.page'),'Files','board item opens its folder');
+      assert.equal(await exists('.window .window-close'),true,'folder opens as a window');
+      await click('.window-close');
+      await click('.board-title');
+      await click('#dialog [data-board-take]');
+      await evaluate('document.querySelector("#dialog").close()');
+      await delay(300);
+      assert.equal(await exists(folder),true,'taken out item returns to the desktop');
+      assert.deepEqual(await at(folder),home,'at its free position');
+      await click('.board-title');
+      await click('#dialog [data-board-delete]');
+      assert.equal(await exists('.desk-board'),false);
+
+      // File shortcuts are pointers only; Escape closes a window back to the desktop.
+      await click('.desk-recent [data-file-actions]');
+      await click('[data-pin-file]');
+      await click('.dock [data-page="Files"]');
+      await evaluate('document.querySelector(".window-close").focus()');
+      await key('Escape');
+      await until(()=>exists('.desk-file [data-preview]'),'shortcut on the desktop');
+      assert.equal(await evaluate('document.querySelector(".dock [aria-current=page]").dataset.page'),'Home');
+      await click('.desk-file .desk-grip');
+      await click('#dialog [data-unpin]');
+      assert.equal(await exists('.desk-file'),false);
+
+      // Touch: press and hold opens the menu; holding then moving drags.
+      await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+      await delay(300);
+      const touch=(type,x,y)=>call('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+      const [tx,ty]=await centre(folder+' .desk-open');
+      await touch('touchStart',tx,ty);await delay(700);await touch('touchEnd');
+      await until(()=>exists('#dialog.glass-menu[open] [data-nudge]'),'long press opens the glass menu');
+      await evaluate('document.querySelector("#dialog").close()');
+      const before=await at(folder),[hx,hy]=await centre(folder+' .desk-open');
+      await touch('touchStart',hx,hy);await delay(700);await touch('touchMove',hx+40,hy+24);await touch('touchMove',hx+80,hy+48);await touch('touchEnd');
+      await delay(300);
+      assert.notDeepEqual(await at(folder),before,'press, hold and drag by touch');
+      assert.equal(await evaluate('document.querySelector("#dialog").open'),false);
+      await call('Emulation.setTouchEmulationEnabled',{enabled:false});
+
+      await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+      assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).backdropFilter'),'none','opaque surfaces on request');
+      await call('Emulation.setEmulatedMedia',{features:[]});
+      assert.equal((await fsp.readdir(pcRoot,{recursive:true})).sort().join(),diskBefore,'arranging never changes PC files');
+      await evaluate('localStorage.removeItem("pocketpc.desk")');
+      await reload();
+    }
     if(process.env.PP_TEST_SCREENSHOTS){
       for(const width of [390,1200]){
         await call('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:width<600});

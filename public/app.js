@@ -132,6 +132,7 @@ reader.addEventListener('close', () => {
 });
 
 function openDialog(markup) {
+  dialog.className = '';
   dialog.innerHTML = '<div class="dialog-body">' + markup +
     '<form method="dialog"><button class="close" aria-label="Close dialog">×</button></form></div>';
   const heading = dialog.querySelector('h2');
@@ -636,7 +637,7 @@ function folderNavigation() {
       const label=folder.split(' / ').pop();
       return `<button class="library-location-card" data-folder="${escape(folder)}" title="${escape(folder)}" aria-pressed="false"><span class="library-folder-icon">${icon('files')}</span><span><strong>${escape(label)}</strong><small>${count} workspace ${count===1?'file':'files'}</small></span>${icon('next')}</button>`;
     }).join('');
-    return `<div class="folder-breadcrumb"><button class="text-btn" data-folder="">All files</button>${state.folder?'<span> / </span><strong>'+escape(state.folder)+'</strong>':''}</div>
+    return `<div class="folder-breadcrumb"><button class="text-btn" data-folder="">All files</button>${state.folder?'<span> / </span><strong>'+escape(state.folder)+'</strong>':''}${state.folder&&state.role==='owner'&&!rootFolders().includes(state.folder)?'<button class="text-btn pin-folder" data-pin-folder="'+escape(state.folder)+'">Add to desktop</button>':''}</div>
       ${state.folder?`<button class="library-up text-btn" data-folder="${escape(parent)}">${icon('back')} Up one level</button>`:''}
       <div class="library-location-grid">${cards||'<p class="empty">No subfolders here.</p>'}</div>`;
   }
@@ -657,6 +658,11 @@ function search(choose) {
     <div id="file-list">${fileRows(visibleFiles(), choose)}</div></div></div>`;
 }
 
+/* The open folder can be browsed live on the PC without caching anything first. */
+function liveHere(){
+  const folder=state.folder&&state.sync.liveBrowse&&(state.sync.folders??[]).find(item=>item.id&&item.folder===state.folder&&item.state!=='paused');
+  return folder?'<button type="button" class="secondary live-here" data-live-folder="'+escape(folder.id)+'">Browse this folder live on PC</button>':'';
+}
 const libraryCategories=[['all','All'],['documents','Docs'],['images','Images'],['media','Media'],['archives','Archives']];
 function filesLibrary(){
   const ownerActions=state.role==='owner';
@@ -672,14 +678,91 @@ function filesLibrary(){
       <div class="library-toolbar"><div class="library-filters" aria-label="File type">${libraryCategories.map(([key,label])=>`<button data-file-category="${key}" aria-pressed="${state.category===key}">${label}</button>`).join('')}</div>
       <div class="library-view-controls"><button class="secondary library-favorites" data-favorites aria-pressed="${state.favoriteOnly}">Favorites</button><button class="secondary library-mode" data-file-layout="list" aria-label="List view" title="List view" aria-pressed="${state.fileLayout==='list'}"><span class="library-list-icon" aria-hidden="true"></span></button><button class="secondary library-mode" data-file-layout="grid" aria-label="Grid view" title="Grid view" aria-pressed="${state.fileLayout==='grid'}"><span class="library-grid-icon" aria-hidden="true"></span></button></div></div>
       <div class="library-result-meta"><span id="result-count" role="status" aria-live="polite">${visibleFiles().length} files</span><span>${workspaceConnected?'Workspace copies':'Last-known metadata'}</span></div>
+      <div id="live-here">${liveHere()}</div>
       <div id="file-list" class="${state.fileLayout==='grid'?'library-grid':''}">${fileRows(visibleFiles())}</div>
     </section>
   </div>`;
 }
 
-function desktopWallpaper(){
-  return `<svg class="desktop-wallpaper" viewBox="0 0 400 650" preserveAspectRatio="xMidYMax slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#132b3c"/><stop offset=".55" stop-color="#284658"/><stop offset="1" stop-color="#173143"/></linearGradient><linearGradient id="ribbon" x1="0" y1="0" x2=".9" y2="1"><stop stop-color="#7798a7"/><stop offset=".52" stop-color="#496f86"/><stop offset="1" stop-color="#1f465e"/></linearGradient><linearGradient id="copper" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e8c69d"/><stop offset=".6" stop-color="#a78064"/><stop offset="1" stop-color="#586b70"/></linearGradient><linearGradient id="pale" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#c4d1c4"/><stop offset="1" stop-color="#759a9d"/></linearGradient></defs><rect width="400" height="650" fill="url(#sky)"/><path fill="#1c3b4e" d="M-110 465C70 255 220 228 452 312L490 380C260 283 90 325-14 520L-30 650-110 650Z"/><path fill="url(#ribbon)" d="M-66 452C70 271 255 252 470 330L480 370C220 284 75 358 15 532L-9 650H-66Z"/><path fill="url(#pale)" d="M-35 516C39 352 188 306 438 394L444 419C216 349 84 395 39 548L18 650H-35Z"/><path fill="#315469" d="M25 551C84 400 230 371 466 441L451 466C239 399 111 432 70 567L59 650H25Z"/><path fill="url(#copper)" d="M60 575C105 437 240 424 450 478L450 501C259 450 139 472 106 602L96 650H60Z"/><path fill="#244a60" d="M106 604C149 488 254 473 465 527L455 554C280 505 181 518 148 650H106Z"/><path fill="#16394d" d="M154 650C182 549 286 520 446 576L448 650Z"/><path fill="none" stroke="#bdd1d2" stroke-opacity=".3" stroke-width="1.2" d="M-5 498C69 346 251 295 430 366M42 563C101 439 253 408 433 461M86 600C139 490 263 459 428 505"/></svg>`;
+/* Spatial desktop. The arrangement is visual only: it never calls the server,
+   never moves or renames PC files and never copies bytes. Only hashes, file ids,
+   positions and the owner's own board names are remembered on this device. */
+const DESK_KEY='pocketpc.desk';
+const DESK_GAP=14;
+let deskDrag=null;
+let deskReturnRef=null;
+let deskSkipClickUntil=0;
+let deskObserver;
+const deskHash=text=>{let a=0x811c9dc5,b=0x01000193;for(const char of text){const c=char.codePointAt(0);a=Math.imul(a^c,0x01000193);b=Math.imul(b^c,0x85ebca6b);}return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');};
+const folderRef=label=>'f:'+deskHash(label);
+const validRef=ref=>typeof ref==='string'&&/^[fp]:[\w-]{1,128}$/.test(ref);
+function loadDesk(){
+  let saved=null;
+  try{saved=JSON.parse(stored('localStorage',DESK_KEY));}catch{}
+  const desk={v:1,mode:'free',view:'grid',sort:'kind',pos:{},undo:null,pins:[],boards:[]};
+  if(!saved||typeof saved!=='object')return desk;
+  const positions=source=>Object.fromEntries(Object.entries(source??{}).filter(([,at])=>Number.isFinite(at?.x)&&Number.isFinite(at?.y)).map(([ref,at])=>[ref,{x:Math.min(1,Math.max(0,at.x)),y:Math.min(6000,Math.max(0,at.y)),z:Number.isInteger(at.z)?at.z:1,h:Number.isFinite(at.h)?at.h:0}]));
+  if(saved.mode==='ordered')desk.mode='ordered';
+  if(saved.view==='list')desk.view='list';
+  if(saved.sort==='name')desk.sort='name';
+  desk.pos=positions(saved.pos);
+  if(saved.undo)desk.undo=positions(saved.undo);
+  if(Array.isArray(saved.pins))desk.pins=saved.pins.filter(validRef);
+  if(Array.isArray(saved.boards))desk.boards=saved.boards.filter(board=>/^[a-f0-9]{32}$/.test(board?.id)&&typeof board.name==='string').map(board=>({id:board.id,name:board.name.slice(0,40),mode:board.mode==='free'?'free':'ordered',pos:positions(board.pos),items:Array.isArray(board.items)?board.items.filter(validRef):[]}));
+  return desk;
 }
+function saveDesk(desk){storeValue('localStorage',DESK_KEY,JSON.stringify(desk));}
+function folderLabels(){
+  return [...new Set([state.sync.folder,...(state.sync.folders??[]).map(folder=>folder.folder),...state.files.map(file=>file.folder)].filter(Boolean))].sort();
+}
+function rootFolders(){
+  const labels=folderLabels();
+  return labels.filter(folder=>!labels.some(other=>other!==folder&&folder.startsWith(other+' / ')));
+}
+const filesIn=folder=>state.files.filter(file=>file.folder===folder||file.folder.startsWith(folder+' / '));
+function resolveRef(ref){
+  if(ref.startsWith('p:')){const file=byId(ref.slice(2));return file?{ref,type:'file',file,name:file.name}:null;}
+  const label=folderLabels().find(folder=>folderRef(folder)===ref);
+  return label?{ref,type:'folder',label,name:label.split(' / ').pop()}:null;
+}
+function refName(ref){
+  if(ref.startsWith('b:'))return loadDesk().boards.find(board=>'b:'+board.id===ref)?.name??'Board';
+  if(ref.startsWith('w:'))return ({'w:pc':'My PC','w:drop':'Drop','w:continue':'Continue working','w:recent':'Recent files','w:incoming':'Returns and PC saves','w:offline':'Offline copies'})[ref]??'Widget';
+  return resolveRef(ref)?.name??'Item';
+}
+
+function folderArt(label){
+  const sheets=filesIn(label).slice(-3).map(file=>'<i class="type-'+escape(kind(file).toLowerCase())+'">'+escape(kind(file).slice(0,4))+'</i>').join('');
+  return '<span class="folder-art" aria-hidden="true"><span class="folder-back"></span><span class="folder-sheets">'+(sheets||'<i></i><i></i>')+'</span><span class="folder-front"></span></span>';
+}
+function gripButton(ref,name){
+  return '<button type="button" class="desk-grip" data-grip="'+escape(ref)+'" aria-label="Arrange '+escape(name)+'. Arrow keys move it, Enter opens options." title="Arrange"><span aria-hidden="true">•••</span></button>';
+}
+function deskIcon(ref,name,type,inner,extra=''){
+  return '<div class="desk-item desk-icon desk-'+type+'" data-item="'+escape(ref)+'"'+extra+'>'+inner+gripButton(ref,name)+'</div>';
+}
+function deskWidget(ref,type,title,body){
+  return '<section class="desk-item desk-widget desk-'+type+'" data-item="'+ref+'" aria-label="'+escape(title)+'"><div class="desk-bar"><h2>'+escape(title)+'</h2>'+gripButton(ref,title)+'</div>'+body+'</section>';
+}
+function folderIcon(item,index){
+  const count=filesIn(item.label).length;
+  return deskIcon(item.ref,item.name,'folder','<button class="desk-open desktop-location" data-project="'+escape(item.label)+'" title="'+escape(item.label)+'">'+folderArt(item.label)+'<strong>'+escape(item.name)+'</strong><small>'+(!count&&state.sync.liveBrowse?'Live on PC':count+' workspace '+(count===1?'file':'files'))+'</small></button>',' data-tile="'+(index%4)+'"');
+}
+function fileIcon(item){
+  const file=item.file;
+  return deskIcon(item.ref,file.name,'file','<button class="desk-open" data-preview="'+escape(file.id)+'" title="'+escape(file.name)+'"><span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(file).toLowerCase())+'">'+escape(kind(file))+'</span></span><strong>'+escape(file.name)+'</strong><small>'+(Number.isFinite(file.size)?size(file.size):'Shortcut')+'</small></button>');
+}
+const itemArt=item=>item.type==='folder'?folderArt(item.label):'<span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(item.file).toLowerCase())+'">'+escape(kind(item.file))+'</span></span>';
+function modeSwitch(current,attribute,label){
+  return '<div class="mode-switch" role="group" aria-label="'+escape(label)+'">'+[['free','Free'],['ordered','Ordered']].map(([mode,name])=>'<button type="button" '+attribute+'="'+mode+'" aria-pressed="'+(current===mode)+'">'+name+'</button>').join('')+'</div>';
+}
+function boardPanel(board){
+  const ref='b:'+board.id,items=board.items.map(resolveRef).filter(Boolean),free=board.mode==='free';
+  const cells=items.map(item=>'<div class="group-item" data-ref="'+item.ref+'"><button class="desk-open" data-desk-open="'+item.ref+'" title="'+escape(item.name)+'">'+itemArt(item)+'<strong>'+escape(item.name)+'</strong></button>'+
+    (free?'<button type="button" class="desk-grip group-grip" data-inner-grip="'+item.ref+'" aria-label="Move '+escape(item.name)+' inside '+escape(board.name)+' with arrow keys"><span aria-hidden="true">•••</span></button>':'')+'</div>').join('');
+  return '<section class="desk-item desk-widget desk-board" data-item="'+ref+'" aria-label="Board '+escape(board.name)+'"><div class="desk-bar"><h2><button type="button" class="board-title" data-board="'+board.id+'">'+escape(board.name)+' <small>'+items.length+(items.length===1?' item':' items')+'</small></button></h2>'+modeSwitch(board.mode,'data-board-id="'+board.id+'" data-board-mode','Layout of board '+board.name)+gripButton(ref,board.name)+'</div><div class="group-area '+(free?'free':'ordered')+'" data-group="'+board.id+'">'+(cells||'<p class="empty">Drag a folder or file here, or open the board to add one.</p>')+'</div></section>';
+}
+
 function desktopContinue(){
   const opened=byId(lastOpened);
   const file=opened&&!opened.offline?opened:state.files.find(item=>!item.offline);
@@ -691,42 +774,460 @@ function desktopContinue(){
     <div class="actions"><button class="primary resume-file" data-preview="${escape(file.id)}">${icon('next')} Open file</button><button class="secondary" data-drop="${escape(file.id)}" aria-label="Drop ${escape(file.name)} from Continue">${icon('drop')} Drop copy</button></div></div>
     <div class="desktop-document-mark" aria-hidden="true"><span class="file-icon type-${type.toLowerCase()}">${type}</span></div></div>`;
 }
-function desktopLocations(){
-  const labels=[...new Set([state.sync.folder,...(state.sync.folders??[]).map(folder=>folder.folder)].filter(Boolean))];
-  const roots=labels.filter(folder=>!labels.some(other=>other!==folder&&folder.startsWith(other+' / ')));
-  const locations=(roots.length?roots:[...new Set(state.files.map(file=>file.folder).filter(Boolean))]).slice(0,4);
-  if(!locations.length)return '<p class="desktop-muted">Choose an approved PC folder in setup.</p>';
-  return locations.map((folder,index)=>{
-    const count=state.files.filter(file=>file.folder===folder||file.folder.startsWith(folder+' / ')).length;
-    const label=folder.split(' / ').pop();
-    return `<button class="desktop-location" data-project="${escape(folder)}" title="${escape(folder)}"><span class="desktop-folder-tile" data-tile="${index}">${icon('files')}</span><strong>${escape(label)}</strong><small>${count} workspace ${count===1?'file':'files'}</small></button>`;
-  }).join('');
+function desktopSaves(){
+  if(!state.jobs.length)return '';
+  const saved=state.jobs.filter(job=>job.state==='saved').length,waiting=state.jobs.length-saved;
+  return '<button class="text-btn desk-saves-link" data-page="My PC">PC saves: '+saved+' saved'+(waiting?', '+waiting+' waiting':'')+' '+icon('next')+'</button>';
 }
-function desktopHome(){
-  const recent=[...state.files].reverse().slice(0,6);
-  return `<div class="desktop-layout">
-    <div class="desktop-main">
-      <section class="desktop-window continuation" aria-labelledby="continue-heading"><div class="desktop-windowbar"><h2 id="continue-heading">${icon('files')} Continue working</h2><span class="desktop-window-mark" aria-hidden="true">${icon('external')}</span></div><div id="desktop-continue-body">${desktopContinue()}</div></section>
-      <section class="desktop-panel desktop-recent"><div class="section-title"><h2>Recent files</h2><button class="text-btn" data-page="Files">View all ${icon('next')}</button></div><div class="file-list">${fileRows(recent)}</div>${state.sync.liveBrowse?'<button class="secondary" data-recent-pc>Recently modified on PC</button>':''}</section>
-    </div>
-    <div class="desktop-side">
-      <section class="desktop-locations"><div class="section-title"><h2>Pinned locations</h2><button class="text-btn" data-page="Files">Browse all ${icon('next')}</button></div><div id="desktop-locations-list" class="desktop-launcher">${desktopLocations()}</div></section>
-      ${offlineFilesAvailable()?'<section class="desktop-offline"><a href="/offline-files" class="desktop-offline-link"><span class="desktop-offline-icon">'+icon('files')+'</span><span><strong>Offline workspace</strong><small>Open encrypted copies on this device</small></span>'+icon('next')+'</a><a href="/offline" class="desktop-outbox-link">Offline outbox '+icon('next')+'</a></section>':''}
-      <section class="desktop-panel desktop-incoming"><div class="section-title"><h2>Incoming files</h2><button class="text-btn" data-drop-returns>Review ${icon('next')}</button></div><div id="activity">${activity()}</div></section>
-    </div>
-  </div>`;
+function desktopCanvas(){
+  const desk=loadDesk();
+  const grouped=new Set(desk.boards.flatMap(board=>board.items));
+  const roots=rootFolders().map(label=>({ref:folderRef(label),type:'folder',label,name:label.split(' / ').pop()}));
+  const shortcuts=desk.pins.filter(ref=>!roots.some(root=>root.ref===ref)&&!grouped.has(ref)).map(resolveRef).filter(Boolean);
+  const recent=[...state.files].reverse().slice(0,4);
+  const icons=[
+    ...roots.filter(root=>!grouped.has(root.ref)).map((item,index)=>({name:item.name,markup:folderIcon(item,index)})),
+    {name:'Drop',markup:deskIcon('w:drop','Drop','drop','<button class="desk-open" data-page="Drop" aria-label="Drop: send or receive files"><span class="drop-orb" aria-hidden="true">'+icon('drop')+'</span><strong>Drop</strong><small>Send a copy</small></button>')},
+    ...shortcuts.map((item,index)=>({name:item.name,markup:item.type==='folder'?folderIcon(item,index+1):fileIcon(item)})),
+  ];
+  const groups=desk.boards.map(board=>({name:board.name,markup:boardPanel(board)}));
+  const ordered=desk.mode==='ordered';
+  let arranged=[...icons,...groups];
+  if(ordered&&desk.sort==='name')arranged=arranged.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const items=[
+    deskWidget('w:pc','status','My PC',`<p id="sync-summary" class="desktop-sync" data-tone="${desktopStatusTone()}">${escape((workspaceConnected?'Connected / ':'')+syncSummary())}</p><button class="desktop-pc-detail secondary" data-page="My PC">${icon('pc')} PC details</button>${roots.length?'':'<p class="muted">Choose an approved PC folder in setup.</p>'}`),
+    ...arranged.map(entry=>entry.markup),
+    deskWidget('w:continue','continue','Continue working',`<div id="desktop-continue-body">${desktopContinue()}</div>`),
+    deskWidget('w:recent','recent desktop-recent','Recent files',`<div class="file-list">${fileRows(recent)}</div><div class="desk-actions"><button class="text-btn" data-page="Files">View all ${icon('next')}</button>${state.sync.liveBrowse?'<button class="text-btn" data-recent-pc>Recently modified on PC</button>':''}</div>`),
+    deskWidget('w:incoming','incoming desktop-incoming','Returns and PC saves',`<div id="activity">${activity()}</div><div id="desktop-saves">${desktopSaves()}</div><div class="desk-actions"><button class="text-btn" data-drop-returns>Review returns ${icon('next')}</button></div>`),
+    ...(offlineFilesAvailable()?[deskWidget('w:offline','offline desktop-offline','Offline copies',`<a href="/offline-files" class="desktop-offline-link"><span class="desktop-offline-icon">${icon('download')}</span><span><strong>Offline workspace</strong><small>Open encrypted copies on this device</small></span>${icon('next')}</a><a href="/offline" class="desktop-outbox-link">Offline outbox ${icon('next')}</a>`)]:[]),
+  ];
+  return '<div class="desk '+desk.mode+(ordered&&desk.view==='list'?' list':'')+'">'+items.join('')+'</div>';
+}
+function deskControls(){
+  const desk=loadDesk();
+  return modeSwitch(desk.mode,'data-desk-mode','Desktop layout')+'<button type="button" class="glass" data-desk-new><span aria-hidden="true">＋</span> Board</button>'+
+    (desk.mode==='free'?'<button type="button" class="glass" data-desk-tidy>Tidy up</button>'+(desk.undo?'<button type="button" class="glass" data-desk-undo>Undo tidy</button>':''):
+    '<select class="glass" data-desk-view aria-label="Ordered view and sorting">'+[['grid:kind','Grid by kind'],['grid:name','Grid by name'],['list:kind','List by kind'],['list:name','List by name']].map(([value,name])=>'<option value="'+value+'"'+(value===desk.view+':'+desk.sort?' selected':'')+'>'+name+'</option>').join('')+'</select>');
 }
 function desktopHeading(){
   const date=new Intl.DateTimeFormat(undefined,{weekday:'short',day:'numeric',month:'long'}).format(new Date());
-  return `<header class="workspace-head desktop-heading"><div class="page-title"><p class="page-kicker">${escape(date)}</p><h1>Home PC<span aria-hidden="true" class="desktop-dot">.</span></h1><p id="sync-summary" class="desktop-sync" data-tone="${desktopStatusTone()}">${escape((workspaceConnected?'Connected / ':'')+syncSummary())}</p></div><div class="desktop-heading-actions"><button class="desktop-pc-detail" data-page="My PC">${icon('pc')} PC details</button><button class="desktop-pc-detail" data-page="Drop">${icon('drop')} New Drop</button></div></header>`;
+  return `<header class="workspace-head desktop-heading"><div class="page-title"><p class="page-kicker">${escape(date)}</p><h1>Home PC<span aria-hidden="true" class="desktop-dot">.</span></h1></div><div class="desk-tools">${deskControls()}</div></header>`;
 }
+
+/* Layout: remembered positions first, everything else takes the first free spot. */
+function layoutDesk(){
+  const canvas=app.querySelector('.desk');
+  if(!canvas||deskDrag)return;
+  const width=canvas.clientWidth,desk=loadDesk(),placed=[];
+  if(!width)return;
+  const items=[...canvas.children];
+  layoutGroups(desk);
+  if(desk.mode==='ordered'){
+    for(const item of items)item.style.left=item.style.top=item.style.zIndex='';
+    canvas.style.height='';canvas.dataset.ready='';
+    return;
+  }
+  const put=(item,x,y,z)=>{item.style.left=x+'px';item.style.top=y+'px';item.style.zIndex=z;placed.push({x,y,w:item.offsetWidth,h:item.offsetHeight});};
+  // Saved places are exact. Only when something above has grown since it was saved
+  // are the items under it shown lower, so a longer list never hides a neighbour.
+  const saved=items.map(item=>({item,at:desk.pos[item.dataset.item]})).filter(entry=>entry.at).sort((a,b)=>a.at.y-b.at.y);
+  const shown=[];
+  for(const {item,at} of saved){
+    const x=Math.round(at.x*Math.max(0,width-item.offsetWidth));
+    const push=Math.max(0,...shown.filter(above=>x<above.x+above.w&&x+item.offsetWidth>above.x&&above.savedY+above.savedH<=at.y+1).map(above=>above.push+above.grown));
+    shown.push({x,w:item.offsetWidth,savedY:at.y,savedH:at.h||item.offsetHeight,push,grown:at.h?Math.max(0,item.offsetHeight-at.h):0});
+    put(item,x,at.y+push,at.z);
+  }
+  for(const item of items){
+    if(desk.pos[item.dataset.item])continue;
+    const w=item.offsetWidth,h=item.offsetHeight;
+    const xs=[0,...placed.map(r=>r.x+r.w+DESK_GAP),...placed.map(r=>r.x)].filter(x=>x+w<=width+1).sort((a,b)=>a-b);
+    const ys=[0,...placed.map(r=>r.y+r.h+DESK_GAP)].sort((a,b)=>a-b);
+    let spot;
+    for(const y of ys){
+      const x=xs.find(x=>!placed.some(r=>x<r.x+r.w+DESK_GAP-1&&x+w+DESK_GAP-1>r.x&&y<r.y+r.h+DESK_GAP-1&&y+h+DESK_GAP-1>r.y));
+      if(x!==undefined){spot={x,y};break;}
+    }
+    put(item,spot?.x??0,spot?.y??0,1);
+  }
+  canvas.style.height=Math.max(0,...placed.map(r=>r.y+r.h))+'px';
+  canvas.dataset.ready='';
+}
+/* A free board keeps its own positions; an ordered board is a plain grid. */
+function layoutGroups(desk){
+  for(const area of app.querySelectorAll('.group-area.free')){
+    const board=desk.boards.find(item=>item.id===area.dataset.group);
+    if(!board)continue;
+    let bottom=190;
+    [...area.querySelectorAll('.group-item')].forEach((item,index)=>{
+      const room=Math.max(0,area.clientWidth-item.offsetWidth),columns=Math.max(1,Math.floor(area.clientWidth/item.offsetWidth));
+      const at=board.pos[item.dataset.ref];
+      const x=at?Math.round(at.x*room):(index%columns)*item.offsetWidth,y=at?at.y:Math.floor(index/columns)*(item.offsetHeight+8);
+      item.style.left=x+'px';item.style.top=y+'px';
+      bottom=Math.max(bottom,y+item.offsetHeight);
+    });
+    area.style.height=bottom+'px';
+  }
+}
+function rememberInside(item){
+  const desk=loadDesk(),area=item.parentElement,board=desk.boards.find(entry=>entry.id===area.dataset.group);
+  if(!board)return;
+  const room=area.clientWidth-item.offsetWidth;
+  board.pos[item.dataset.ref]={x:room>0?item.offsetLeft/room:0,y:item.offsetTop,z:1};
+  saveDesk(desk);
+  area.style.height=Math.max(190,...[...area.querySelectorAll('.group-item')].map(entry=>entry.offsetTop+entry.offsetHeight))+'px';
+}
+function placeInside(item,x,y){
+  const area=item.parentElement;
+  item.style.left=Math.round(Math.min(Math.max(0,x),Math.max(0,area.clientWidth-item.offsetWidth)))+'px';
+  item.style.top=Math.round(Math.min(600,Math.max(0,y)))+'px';
+}
+function watchDesk(){
+  deskObserver?.disconnect();
+  const canvas=app.querySelector('.desk');
+  if(!canvas)return;
+  let frame;
+  let signature='';
+  deskObserver=new ResizeObserver(()=>{
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(()=>{
+      const next=canvas.clientWidth+':'+[...canvas.children].map(item=>item.offsetWidth+'x'+item.offsetHeight).join();
+      if(next!==signature){signature=next;layoutDesk();}
+    });
+  });
+  deskObserver.observe(canvas);
+  for(const item of canvas.children)deskObserver.observe(item);
+  layoutDesk();
+}
+function rememberPositions(front){
+  const canvas=app.querySelector('.desk');
+  if(!canvas||loadDesk().mode!=='free')return;
+  const desk=loadDesk(),width=canvas.clientWidth;
+  const top=Math.max(1,...Object.values(desk.pos).map(at=>at.z));
+  for(const item of canvas.children){
+    const room=width-item.offsetWidth;
+    desk.pos[item.dataset.item]={x:room>0?Math.min(1,Math.max(0,item.offsetLeft/room)):0,y:item.offsetTop,h:item.offsetHeight,z:item===front?Math.min(9000,top+1):desk.pos[item.dataset.item]?.z??1};
+  }
+  saveDesk(desk);
+  canvas.style.height=Math.max(0,...[...canvas.children].map(item=>item.offsetTop+item.offsetHeight))+'px';
+  if(front)front.style.zIndex=desk.pos[front.dataset.item].z;
+}
+const deskItem=ref=>[...app.querySelectorAll('.desk-item')].find(item=>item.dataset.item===ref);
+function focusDesk(ref){
+  (deskItem(ref)?.querySelector('.desk-grip')??app.querySelector('[data-desk-new]'))?.focus({preventScroll:true});
+}
+function placeItem(item,x,y){
+  const canvas=item.parentElement;
+  item.style.left=Math.round(Math.min(Math.max(0,x),Math.max(0,canvas.clientWidth-item.offsetWidth)))+'px';
+  item.style.top=Math.round(Math.min(6000,Math.max(0,y)))+'px';
+}
+function nudge(ref,direction,step){
+  const item=deskItem(ref);
+  if(!item)return;
+  if(loadDesk().mode==='ordered'){message('Ordered view arranges items itself. Switch to Free to move them.');return;}
+  const [dx,dy]={left:[-1,0],right:[1,0],up:[0,-1],down:[0,1]}[direction];
+  placeItem(item,item.offsetLeft+dx*step,item.offsetTop+dy*step);
+  rememberPositions(item);
+  forgetUndo();
+  message(refName(ref)+' moved '+direction+'.');
+}
+function refreshDesk(){
+  const focused=captureWorkspaceFocus(app);
+  renderOwner();
+  restoreWorkspaceFocus(app,focused,app.querySelector('.dock [aria-current="page"]'));
+}
+
+/* Boards are visual groups kept only in this browser. */
+const BOARD_NOTE='A board is a visual group on this device only. Nothing on your PC is moved, renamed, copied or changed.';
+function addToBoard(boardId,ref){
+  const desk=loadDesk(),board=desk.boards.find(item=>item.id===boardId);
+  if(!board||!validRef(ref))return;
+  for(const other of desk.boards)other.items=other.items.filter(item=>item!==ref);
+  board.items.push(ref);
+  saveDesk(desk);
+}
+function takeFromBoard(boardId,ref){
+  const desk=loadDesk(),board=desk.boards.find(item=>item.id===boardId);
+  if(!board)return;
+  board.items=board.items.filter(item=>item!==ref);
+  if(!desk.pins.includes(ref))desk.pins.push(ref);
+  saveDesk(desk);
+}
+function pinToDesk(ref){
+  const desk=loadDesk();
+  if(!desk.pins.includes(ref))desk.pins.push(ref);
+  saveDesk(desk);
+}
+function unpin(ref){
+  const desk=loadDesk();
+  desk.pins=desk.pins.filter(item=>item!==ref);
+  for(const board of desk.boards)board.items=board.items.filter(item=>item!==ref);
+  delete desk.pos[ref];
+  saveDesk(desk);
+}
+function sheet(markup,className,ref){
+  deskReturnRef=ref;
+  openDialog(markup);
+  dialog.classList.add(className);
+  dialog.querySelector('h2').focus({preventScroll:true});
+}
+function boardForm(ref){
+  sheet('<h2>New board</h2><p>'+BOARD_NOTE+'</p><form id="board-form"><label for="board-name">Board name</label><input id="board-name" name="name" required maxlength="40" autocomplete="off" placeholder="Weekend build"><p role="alert"></p><button class="primary" type="submit">Create board</button></form>','glass-menu',ref??null);
+  dialog.querySelector('#board-name').focus();
+  workingForm('#board-form',async values=>{
+    const name=String(values.get('name')).trim().slice(0,40);
+    if(!name)throw new Error('Enter a board name.');
+    const desk=loadDesk(),id=randomId();
+    desk.boards.push({id,name,mode:'ordered',pos:{},items:[]});
+    saveDesk(desk);
+    if(ref)addToBoard(id,ref);
+    deskReturnRef='b:'+id;
+    dialog.close();
+    if(state.page==='Home')refreshDesk();
+    focusDesk('b:'+id);
+    message('Board "'+name+'" created. PC files are unchanged.');
+  });
+}
+function boardWindow(id){
+  const board=loadDesk().boards.find(item=>item.id===id);
+  if(!board)return;
+  const items=board.items.map(resolveRef).filter(Boolean);
+  const candidates=[...folderLabels().map(label=>({ref:folderRef(label),name:label,type:'Folder'})),...state.files.filter(file=>!file.offline).map(file=>({ref:'p:'+file.id,name:file.name,type:file.folder}))].filter(item=>validRef(item.ref)&&!board.items.includes(item.ref));
+  sheet(`<h2>${escape(board.name)}</h2><p class="muted">${BOARD_NOTE}</p>
+    <div class="board-layout"><span>Board layout</span>${modeSwitch(board.mode,'data-board-id="'+board.id+'" data-board-mode','Layout of board '+board.name)}</div>
+    <div class="board-grid">${items.map(item=>`<div class="board-cell"><button class="desk-open" data-desk-open="${item.ref}">${item.type==='folder'?folderArt(item.label):'<span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(item.file).toLowerCase())+'">'+escape(kind(item.file))+'</span></span>'}<strong>${escape(item.name)}</strong></button><button class="text-btn" data-board-take="${item.ref}" data-board-id="${board.id}" aria-label="Take ${escape(item.name)} out of this board">Take out</button></div>`).join('')||'<p class="empty">Empty. Drag a folder or file onto this board, or add one below.</p>'}</div>
+    <details class="board-more"><summary>Add items</summary><div class="menu-list">${candidates.map(item=>`<button class="secondary" data-board-add="${board.id}" data-ref="${item.ref}"><strong>${escape(item.name)}</strong><small>${escape(item.type)}</small></button>`).join('')||'<p class="empty">Everything is already here.</p>'}</div></details>
+    <details class="board-more"><summary>Rename or delete board</summary><form id="board-rename"><label for="board-name">Board name</label><input id="board-name" name="name" required maxlength="40" value="${escape(board.name)}" autocomplete="off"><p role="alert"></p><button class="secondary" type="submit">Rename</button></form><button class="secondary" data-board-delete="${board.id}">Delete board (keeps every file)</button></details>`,'glass-window','b:'+board.id);
+  workingForm('#board-rename',async values=>{
+    const name=String(values.get('name')).trim().slice(0,40);
+    if(!name)throw new Error('Enter a board name.');
+    const desk=loadDesk();
+    desk.boards.find(item=>item.id===id).name=name;
+    saveDesk(desk);
+    refreshDesk();
+    boardWindow(id);
+  });
+}
+function deskMenu(ref){
+  const desk=loadDesk(),movable=ref.startsWith('f:')||ref.startsWith('p:');
+  const label=ref.startsWith('f:')?resolveRef(ref)?.label:null;
+  const shortcut=desk.pins.includes(ref)&&!(label&&rootFolders().includes(label));
+  sheet(`<h2>${escape(refName(ref))}</h2><p class="muted">Arranging the desktop never changes files on your PC.</p>
+    <div class="menu-list">
+    ${ref==='w:pc'||ref==='w:continue'||ref==='w:recent'||ref==='w:incoming'||ref==='w:offline'?'':`<button class="primary" data-desk-open="${escape(ref)}">Open</button>`}
+    <div class="nudge" role="group" aria-label="Move on the desktop" ${desk.mode==='free'?'':'hidden'}>${[['left','←'],['up','↑'],['down','↓'],['right','→']].map(([direction,arrow])=>`<button class="secondary" data-nudge="${escape(ref)}" data-direction="${direction}" aria-label="Move ${direction}">${arrow}</button>`).join('')}</div>
+    ${movable?desk.boards.map(board=>`<button class="secondary" data-board-add="${board.id}" data-ref="${escape(ref)}">Add to board: ${escape(board.name)}</button>`).join('')+`<button class="secondary" data-board-with="${escape(ref)}">New board with this</button>`:''}
+    ${ref.startsWith('b:')?`<button class="secondary" data-board="${escape(ref.slice(2))}">Board options</button>`:''}
+    ${shortcut?`<button class="secondary" data-unpin="${escape(ref)}">Remove shortcut from desktop</button>`:''}</div>`,'glass-menu',ref);
+}
+function openRef(ref){
+  if(dialog.open)dialog.close();
+  deskReturnRef=null;
+  if(ref.startsWith('b:'))return boardWindow(ref.slice(2));
+  if(ref==='w:drop')return deskItem(ref)?.querySelector('[data-page]')?.click();
+  const item=resolveRef(ref);
+  if(item?.type==='folder'){
+    state.page='Files';state.folder=item.label;state.query='';state.favoriteOnly=false;state.category='all';
+    renderOwner();
+    app.querySelector('.dock [aria-current="page"]')?.focus({preventScroll:true});
+  }else if(item)return preview(item.file);
+}
+function forgetUndo(){
+  const desk=loadDesk();
+  if(!desk.undo)return;
+  desk.undo=null;saveDesk(desk);
+  app.querySelector('[data-desk-undo]')?.remove();
+}
+const deskActions=['grip','innerGrip','deskNew','deskMode','boardMode','deskTidy','deskUndo','board','deskOpen','nudge','boardWith','boardAdd','boardTake','boardDelete','pinFile','pinFolder','unpin'];
+async function onDeskClick(data,button){
+  if('grip' in data)deskMenu(data.grip);
+  else if('innerGrip' in data)return;
+  else if('deskNew' in data)boardForm();
+  else if(data.deskMode){
+    if(loadDesk().mode!==data.deskMode){
+      // Snapshot an arranged desktop before leaving it, so it returns exactly.
+      if(Object.keys(loadDesk().pos).length)rememberPositions();
+      const desk=loadDesk();desk.mode=data.deskMode;saveDesk(desk);
+      refreshDesk();
+      app.querySelector('[data-desk-mode="'+data.deskMode+'"]')?.focus({preventScroll:true});
+      message(data.deskMode==='free'?'Free arrangement restored.':'Ordered view. Your free arrangement is kept.');
+    }
+  }else if(data.boardMode){
+    const inWindow=dialog.open&&dialog.contains(button);
+    const desk=loadDesk(),board=desk.boards.find(item=>item.id===data.boardId);
+    if(!board)return;
+    board.mode=data.boardMode;saveDesk(desk);
+    refreshDesk();
+    if(inWindow)boardWindow(board.id);
+    (inWindow?dialog:deskItem('b:'+board.id))?.querySelector('[data-board-mode="'+board.mode+'"]')?.focus({preventScroll:true});
+    message('Board '+board.name+' is now '+(board.mode==='free'?'free':'ordered')+'.');
+  }else if('deskTidy' in data){
+    rememberPositions();
+    const desk=loadDesk();desk.undo=desk.pos;desk.pos={};saveDesk(desk);
+    layoutDesk();rememberPositions();
+    app.querySelector('.desk-tools').innerHTML=deskControls();
+    app.querySelector('[data-desk-undo]')?.focus({preventScroll:true});
+    message('Desktop tidied once. You can undo it. PC files are unchanged.');
+  }else if('deskUndo' in data){
+    const desk=loadDesk();desk.pos=desk.undo??desk.pos;desk.undo=null;saveDesk(desk);
+    layoutDesk();
+    app.querySelector('.desk-tools').innerHTML=deskControls();
+    app.querySelector('[data-desk-tidy]')?.focus({preventScroll:true});
+    message('Previous arrangement restored.');
+  }else if(data.board)boardWindow(data.board);
+  else if(data.deskOpen)await openRef(data.deskOpen);
+  else if(data.nudge)nudge(data.nudge,data.direction,48);
+  else if(data.boardWith)boardForm(data.boardWith);
+  else if(data.boardAdd){
+    const inBoard=dialog.classList.contains('glass-window');
+    addToBoard(data.boardAdd,data.ref);
+    refreshDesk();
+    if(inBoard)boardWindow(data.boardAdd);
+    else{deskReturnRef='b:'+data.boardAdd;dialog.close();focusDesk('b:'+data.boardAdd);}
+    message('Added to board. PC files are unchanged.');
+  }else if(data.boardTake){takeFromBoard(data.boardId,data.boardTake);refreshDesk();boardWindow(data.boardId);}
+  else if(data.boardDelete){
+    const desk=loadDesk(),board=desk.boards.find(item=>item.id===data.boardDelete);
+    desk.boards=desk.boards.filter(item=>item!==board);
+    for(const ref of board?.items??[])if(!desk.pins.includes(ref))desk.pins.push(ref);
+    delete desk.pos['b:'+data.boardDelete];
+    saveDesk(desk);deskReturnRef=null;dialog.close();refreshDesk();
+    app.querySelector('[data-desk-new]')?.focus({preventScroll:true});
+    message('Board deleted. Its items are back on the desktop.');
+  }else if(data.pinFile||data.pinFolder){
+    pinToDesk(data.pinFile?'p:'+data.pinFile:folderRef(data.pinFolder));
+    if(dialog.open)dialog.close();
+    message('Added a shortcut to the desktop. The PC file is unchanged.');
+  }else if(data.unpin){
+    unpin(data.unpin);
+    if(dialog.open){deskReturnRef=null;dialog.close();}
+    if(state.page==='Home'){refreshDesk();app.querySelector('[data-desk-new]')?.focus({preventScroll:true});}
+    message('Shortcut removed. The PC file is unchanged.');
+  }
+}
+
+/* Pointer drag. Touch needs a press and hold on the tile so swipes keep scrolling. */
+function boardUnder(item){
+  if(!item.dataset.item||!/^[fp]:/.test(item.dataset.item))return null;
+  const x=item.offsetLeft+item.offsetWidth/2,y=item.offsetTop+item.offsetHeight/2;
+  return [...item.parentElement.querySelectorAll('.desk-board')].find(board=>x>board.offsetLeft+8&&x<board.offsetLeft+board.offsetWidth-8&&y>board.offsetTop+8&&y<board.offsetTop+board.offsetHeight-8)??null;
+}
+function endDrag(cancel){
+  const drag=deskDrag;
+  if(!drag)return;
+  deskDrag=null;
+  clearTimeout(drag.timer);
+  const {item}=drag;
+  item.classList.remove('lifted');
+  app.querySelector('.drop-target')?.classList.remove('drop-target');
+  if(!item.isConnected)return;
+  if(drag.moved||drag.held)deskSkipClickUntil=Date.now()+400;
+  if(drag.inner){
+    if(cancel||!drag.moved)placeInside(item,drag.left,drag.top);
+    else rememberInside(item);
+    return;
+  }
+  if(cancel){placeItem(item,drag.left,drag.top);layoutDesk();return;}
+  if(!drag.moved){if(drag.held)deskMenu(item.dataset.item);return;}
+  const board=boardUnder(item);
+  if(board){
+    const id=board.dataset.item.slice(2),name=refName(item.dataset.item);
+    addToBoard(id,item.dataset.item);
+    refreshDesk();focusDesk(board.dataset.item);
+    message(name+' added to '+refName('b:'+id)+'. PC files are unchanged.');
+    return;
+  }
+  placeItem(item,Math.round(item.offsetLeft/8)*8,Math.round(item.offsetTop/8)*8);
+  rememberPositions(item);
+  forgetUndo();
+}
+app.addEventListener('pointerdown',event=>{
+  const inner=event.target.closest('.group-area.free .group-item');
+  const item=inner??event.target.closest('.desk-item');
+  if(!item||event.button!==0||deskDrag)return;
+  const grip=event.target.closest('.desk-grip');
+  if(!inner){
+    if(loadDesk().mode!=='free')return;
+    if(item.classList.contains('desk-widget')&&(!event.target.closest('.desk-bar')||event.target.closest('.mode-switch')))return;
+  }
+  const hold=event.pointerType==='touch'&&!grip;
+  deskSkipClickUntil=0;
+  deskDrag={item,inner:Boolean(inner),id:event.pointerId,x:event.clientX,y:event.clientY+scrollY,left:item.offsetLeft,top:item.offsetTop,hold,held:false,moved:false};
+  if(hold)deskDrag.timer=setTimeout(()=>{if(deskDrag){deskDrag.held=true;item.classList.add('lifted');navigator.vibrate?.(10);}},420);
+});
+window.addEventListener('pointermove',event=>{
+  const drag=deskDrag;
+  if(!drag||event.pointerId!==drag.id)return;
+  if(!drag.item.isConnected)return endDrag(true);
+  const dx=event.clientX-drag.x,dy=event.clientY+scrollY-drag.y,far=Math.hypot(dx,dy)>6;
+  if(drag.hold&&!drag.held){if(far){clearTimeout(drag.timer);deskDrag=null;}return;}
+  if(!drag.moved&&!far)return;
+  drag.moved=true;
+  drag.item.classList.add('lifted');
+  drag.item.style.zIndex=9999;
+  if(drag.inner){placeInside(drag.item,drag.left+dx,drag.top+dy);return;}
+  placeItem(drag.item,drag.left+dx,drag.top+dy);
+  const canvas=drag.item.parentElement;
+  canvas.style.height=Math.max(canvas.offsetHeight,drag.item.offsetTop+drag.item.offsetHeight)+'px';
+  app.querySelector('.drop-target')?.classList.remove('drop-target');
+  boardUnder(drag.item)?.classList.add('drop-target');
+  if(event.clientY>innerHeight-110)scrollBy(0,12);
+  else if(event.clientY<90)scrollBy(0,-12);
+});
+window.addEventListener('pointerup',event=>{if(deskDrag&&event.pointerId===deskDrag.id)endDrag(false);});
+window.addEventListener('pointercancel',event=>{if(deskDrag&&event.pointerId===deskDrag.id)endDrag(true);});
+app.addEventListener('touchmove',event=>{if(deskDrag&&(deskDrag.held||!deskDrag.hold))event.preventDefault();},{passive:false});
+app.addEventListener('dragstart',event=>{if(event.target.closest('.desk-item'))event.preventDefault();});
+app.addEventListener('change',event=>{
+  const view=event.target.closest('[data-desk-view]');
+  if(!view)return;
+  const desk=loadDesk();[desk.view,desk.sort]=view.value.split(':');saveDesk(desk);
+  refreshDesk();
+  app.querySelector('[data-desk-view]')?.focus({preventScroll:true});
+});
+app.addEventListener('click',event=>{
+  if(Date.now()<deskSkipClickUntil&&event.target.closest('.desk-item')){event.preventDefault();event.stopPropagation();}
+},true);
+app.addEventListener('contextmenu',event=>{
+  const item=event.target.closest('.desk-item.desk-icon, .desk-item .desk-bar');
+  if(!item)return;
+  event.preventDefault();
+  if(!deskDrag&&!event.target.closest('.group-item'))deskMenu(item.closest('.desk-item').dataset.item);
+});
+window.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&deskDrag){event.preventDefault();endDrag(true);return;}
+  if(dialog.open||reader.open||!app.contains(event.target))return;
+  const inner=event.target.closest?.('[data-inner-grip]');
+  const grip=event.target.closest?.('[data-grip]');
+  const direction={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'}[event.key];
+  if(inner&&direction){
+    event.preventDefault();
+    const item=inner.closest('.group-item'),step=event.shiftKey?64:16;
+    const [dx,dy]={left:[-1,0],right:[1,0],up:[0,-1],down:[0,1]}[direction];
+    placeInside(item,item.offsetLeft+dx*step,item.offsetTop+dy*step);
+    rememberInside(item);
+    message(refName(item.dataset.ref)+' moved '+direction+'.');
+  }else if(grip&&direction&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
+    event.preventDefault();
+    nudge(grip.dataset.grip,direction,event.shiftKey?64:16);
+  }else if(event.key==='Escape'&&app.classList.contains('owner')&&state.role==='owner'&&state.page!=='Home'&&!event.target.matches('input,select,textarea')){
+    event.preventDefault();
+    app.querySelector('.window-close')?.click();
+  }
+});
+dialog.addEventListener('close',()=>{
+  if(dialog.open||!deskReturnRef)return;
+  const ref=deskReturnRef;deskReturnRef=null;
+  if(state.page==='Home'&&(document.activeElement===document.body||!document.activeElement))focusDesk(ref);
+});
 
 function renderOwner() {
   if (state.role === "viewer") state.page = "Files";
   const page = state.page;
   const titles = { Home: 'Home PC', Files: 'Files', Drop: 'Drop', 'My PC': 'My PC' };
   const content = {
-    Home: desktopHome(),
+    Home: page==='Home' ? desktopCanvas() : '',
     Files: `<section class="library-view">${filesLibrary()}</section>`,
     Drop: `<section class="library-view drop-workspace">
       <div class="drop-mode-bar" aria-label="Transfer mode"><span aria-current="page">${icon('drop')} Send</span>
@@ -743,9 +1244,10 @@ function renderOwner() {
   settings.hidden=state.role==='viewer';
   document.querySelector('.shell-menu')?.removeAttribute('open');
   const kickers={Home:'Personal workspace',Files:'Home PC / Explorer',Drop:'Share outside your workspace','My PC':'Device management'};
-  app.innerHTML = `${nav()}<div class="workspace">${page==='Home'?desktopWallpaper()+desktopHeading():`<header class="workspace-head"><div class="page-title"><p class="page-kicker">${kickers[page]}</p><h1>${titles[page]}</h1></div>
-    ${state.role === 'viewer' ? '<span class="muted">Read-only access</span><button class="secondary" data-disconnect>Disconnect</button>' : ''}</header>`}
+  app.innerHTML = `${nav()}<div class="workspace${page==='Home'?'':' window glass'}">${page==='Home'?desktopHeading():`<header class="workspace-head"><div class="page-title"><p class="page-kicker">${kickers[page]}</p><h1>${titles[page]}</h1></div>
+    ${state.role === 'viewer' ? '<span class="muted">Read-only access</span><button class="secondary" data-disconnect>Disconnect</button>' : '<button type="button" class="window-close" data-page="Home" aria-label="Close window and return to the desktop"><span aria-hidden="true">×</span></button>'}</header>`}
     <div class="workspace-content" id="workspace-content" tabindex="-1">${content[page]}</div></div>`;
+  watchDesk();
   app.querySelector('#search')?.addEventListener('input', event => {
     state.query = event.target.value;
     renderFileList();
@@ -758,14 +1260,17 @@ function captureWorkspaceFocus(scope){
   const active=document.activeElement;
   if(!scope?.contains(active)||active===scope)return null;
   if(active.id)return {id:active.id};
-  for(const key of ['page','project','folder','preview','fileActions','selectDrop','approve','download','fileLayout','fileCategory','favorites','storage','devices','connection','passkeys','vault','audit','disconnect']){
+  const item=active.closest('.desk-item');
+  if(item)return {item:item.dataset.item,index:[...item.querySelectorAll('button,a')].indexOf(active)};
+  for(const key of ['deskNew','deskTidy','deskUndo','deskMode','deskView','page','project','folder','preview','fileActions','selectDrop','approve','download','fileLayout','fileCategory','favorites','storage','devices','connection','passkeys','vault','audit','disconnect']){
     if(key in active.dataset)return {key,value:active.dataset[key]};
   }
   return null;
 }
 function restoreWorkspaceFocus(scope,saved,fallback){
   if(!saved||!scope)return;
-  const target=saved.id?[...scope.querySelectorAll('[id]')].find(el=>el.id===saved.id):
+  const target=saved.item?[...([...scope.querySelectorAll('.desk-item')].find(el=>el.dataset.item===saved.item)?.querySelectorAll('button,a')??[])][saved.index]:
+    saved.id?[...scope.querySelectorAll('[id]')].find(el=>el.id===saved.id):
     [...scope.querySelectorAll('button,a')].find(el=>el.dataset[saved.key]===saved.value);
   const next=target?.getClientRects().length&&!target.disabled?target:fallback;
   next?.focus({preventScroll:true});
@@ -781,6 +1286,8 @@ function renderFileList() {
     for(const button of app.querySelectorAll('[data-file-category]'))button.setAttribute('aria-pressed',String(button.dataset.fileCategory===state.category));
     const heading=app.querySelector('#library-heading');
     if(heading)heading.textContent=state.folder?state.folder.split(' / ').pop():'Workspace files';
+    const live=app.querySelector('#live-here');
+    if(live)live.innerHTML=liveHere();
   }
   const count = app.querySelector('#result-count');
   if (count) count.textContent = files.length + ' files';
@@ -1047,6 +1554,7 @@ function fileActions(file) {
     ${!sample && offlineFilesAvailable() ? '<a class="secondary" href="/offline-files#' + encodeURIComponent(file.id) + '">Keep offline</a>' : ''}
     ${sample ? '' : `<button class="secondary" data-favorite-file="${file.id}" data-enabled="${file.favorite ? '0' : '1'}">${file.favorite ? 'Remove from favorites' : 'Add to favorites'}</button>`}
     ${!sample && file.mime.startsWith('text/plain') && file.size <= 256 * 1024 ? `<button class="secondary" data-edit-note="${file.id}">Edit text as new copy</button>` : ''}
+    ${loadDesk().pins.includes('p:'+file.id) ? `<button class="secondary" data-unpin="p:${file.id}">Remove shortcut from desktop</button>` : `<button class="secondary" data-pin-file="${file.id}">Add shortcut to desktop</button>`}
     ${targets.length ? `<button class="secondary" data-copy-file="${file.id}">Copy to PC folder</button>` : ''}${state.vault && !sample ? `<button class="secondary" data-vault-copy="${file.id}">Copy into private vault</button>` : ''}`);
 }
 
@@ -1502,7 +2010,11 @@ async function refreshActivity(snapshot) {
   }
   state.activity = next;
   const container = app.querySelector('#activity');
-  if (container) container.innerHTML = activity();
+  if (container) {
+    const focused=captureWorkspaceFocus(container);
+    container.innerHTML = activity();
+    restoreWorkspaceFocus(container,focused,app.querySelector('.dock [aria-current="page"]'));
+  }
 }
 
 async function refreshFiles(snapshot) {
@@ -1514,7 +2026,7 @@ async function refreshFiles(snapshot) {
     state.selected = new Set([...state.selected].filter(id => next.some(file => file.id === id)));
     pendingFileRender = true;
   }
-  if (pendingFileRender && !dialog.open && !reader.open && document.activeElement?.id !== 'search') {
+  if (pendingFileRender && !deskDrag && !dialog.open && !reader.open && document.activeElement?.id !== 'search') {
     const focused=captureWorkspaceFocus(app);
     renderOwner();
     restoreWorkspaceFocus(app,focused,app.querySelector('.dock [aria-current="page"]'));
@@ -1539,15 +2051,12 @@ async function refreshSync(snapshot, snapshotJobs) {
   const details = app.querySelector('#sync-details');
   updateSyncSummary();
   if (details) details.innerHTML = syncDetails();
-  const locations=app.querySelector('#desktop-locations-list');
-  if(locations){
-    const markup=desktopLocations();
-    if(locations.innerHTML!==markup){
-      const active=locations.contains(document.activeElement)?document.activeElement.dataset.project:null;
-      locations.innerHTML=markup;
-      if(active)[...locations.querySelectorAll('[data-project]')].find(button=>button.dataset.project===active)?.focus({preventScroll:true});
-    }
+  const saves=app.querySelector('#desktop-saves');
+  if(saves){
+    const markup=desktopSaves();
+    if(saves.innerHTML!==markup)saves.innerHTML=markup;
   }
+  if(foldersChanged&&app.querySelector('.desk'))pendingFileRender=true;
   if (foldersChanged) {
     const navigation = app.querySelector('#folder-navigation');
     if (navigation) {
@@ -1581,6 +2090,7 @@ async function onClick(event) {
   const button = event.target.closest('button');
   if (!button) return;
   const data = button.dataset;
+  if (state.role === 'owner' && deskActions.some(key => key in data)) return onDeskClick(data,button);
   if ('shellSearch' in data || 'shellSettings' in data) {
     if(!owner||!state.role||app.className!=='owner')return;
     if('shellSettings' in data&&state.role!=='owner')return;
@@ -1624,6 +2134,9 @@ async function onClick(event) {
     await liveBrowser();
   } else if ('recentPc' in data) {
     liveSearch={q:'',folder:'',offset:0,category:'all',sort:'recent'};
+    await liveBrowser();
+  } else if (data.liveFolder) {
+    liveSearch = { q: '', folder: data.liveFolder, offset: 0, category:'all',sort:'name' };
     await liveBrowser();
   } else if ('liveFiles' in data) {
     liveSearch = { q: '', folder: '', offset: 0, category:'all',sort:'name' };

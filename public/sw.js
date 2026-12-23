@@ -1,5 +1,5 @@
 const CLOUD=self.location.pathname==='/cloud-sw.js';
-const CACHE=CLOUD?'pocketpc-cloud-shell-v2':'pocketpc-offline-shell-v6';
+const CACHE=CLOUD?'pocketpc-cloud-shell-v3':'pocketpc-offline-shell-v7';
 const STATIC=CLOUD?['/offline-files','/offline-files.js','/offline-store.js','/cloud-sync.js','/styles.css']:['/offline','/offline.js','/offline-files','/offline-files.js','/offline-store.js','/cloud-sync.js','/styles.css','/install.js','/manifest.webmanifest','/icon-192.png','/icon-512.png'];
 self.addEventListener('install',event=>{event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
