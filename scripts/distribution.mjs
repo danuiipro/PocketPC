@@ -3,10 +3,11 @@ import { join, dirname, resolve } from 'node:path';
 import { randomBytes,createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 import { manifestName,makeManifest,verifyPackage,regularFile,dependencyFiles,fileRecord } from './package-integrity.mjs';
 import { managedMarker,ordinaryDirectory,optionalFile,atomicWrite,readState,writeState,releaseDirectory,releaseName,withInstallLock } from './install-state.mjs';
 import { assertNoRunningLaunches } from './launch-guard.mjs';
+import { assertHostStopped } from './uninstall.mjs';
+import { createStartMenu,recordedStartMenu } from './start-menu.mjs';
 
 export const sourceRoot=fileURLToPath(new URL('../',import.meta.url));
 export const packageFiles=Object.freeze([
@@ -17,10 +18,10 @@ export const packageFiles=Object.freeze([
   'public/app.js','public/qr-pairing.js','public/qrcode-generator.js','public/qrcode-generator.LICENSE.txt','public/index.html','public/connect.html','public/connect.js','public/reachability.js','public/session-policy.js','public/offline-store.js','public/offline.html','public/offline.js','public/styles.css','public/sw.js','public/relay-receive.html','public/relay-receive.js','public/relay-receive.css',
   'public/offline-files.html','public/offline-files.js','public/cloud-sync.js',
   'public/install.js','public/manifest.webmanifest','public/icon-192.png','public/icon-512.png',
-  'docs/guide.md','docs/alpha-testing.md','scripts/distribution.mjs','scripts/package-integrity.mjs','scripts/install-state.mjs','scripts/installed-launcher.mjs','scripts/launch-guard.mjs','scripts/release-receipt.mjs',
+  'docs/guide.md','docs/alpha-testing.md','scripts/distribution.mjs','scripts/package-integrity.mjs','scripts/install-state.mjs','scripts/installed-launcher.mjs','scripts/launch-guard.mjs','scripts/release-receipt.mjs','scripts/start-menu.mjs','scripts/uninstall.mjs',
   'test/auth.test.mjs','test/qr.test.mjs','test/browser.test.mjs','test/config.test.mjs','test/distribution.test.mjs','test/fixtures.mjs','test/live.test.mjs',
   'test/installer.test.mjs','test/management.test.mjs','test/network.test.mjs','test/pc-copies.test.mjs','test/robustness.test.mjs',
-  'test/cloud.test.mjs','test/remote.test.mjs','test/resumable.test.mjs','test/transfer.test.mjs','test/vault.test.mjs','test/verify.mjs','test/workspace.test.mjs','test/health.test.mjs','test/recovery.test.mjs','test/legacy-installed-launcher-v1.txt','test/rendezvous.test.mjs','test/writeback.test.mjs','test/exfat.test.mjs'
+  'test/cloud.test.mjs','test/remote.test.mjs','test/resumable.test.mjs','test/transfer.test.mjs','test/vault.test.mjs','test/verify.mjs','test/workspace.test.mjs','test/health.test.mjs','test/recovery.test.mjs','test/legacy-installed-launcher-v1.txt','test/legacy-installed-launcher-alpha.txt','test/rendezvous.test.mjs','test/writeback.test.mjs','test/exfat.test.mjs','test/uninstall.test.mjs'
 ]);
 export async function copyPackage(source,target){
   const existing=await optionalFile(join(source,manifestName));
@@ -37,18 +38,52 @@ export async function copyPackage(source,target){
   return manifest;
 }
 const marker='@echo off\r\nrem PocketPC generated launcher\r\n';
-const launchers={'PocketPC.cmd':'start','Setup PocketPC.cmd':'setup','PocketPC tools.cmd':'tools','Rollback PocketPC.cmd':'rollback','Recovery PocketPC.cmd':'recovery','PocketPC status.cmd':'status'};
+const launchers={'PocketPC.cmd':'start','Setup PocketPC.cmd':'setup','PocketPC tools.cmd':'tools','Rollback PocketPC.cmd':'rollback','Recovery PocketPC.cmd':'recovery','PocketPC status.cmd':'status','Uninstall PocketPC.cmd':'uninstall'};
 // Dependency modules must be installed before the new launcher that imports them.
-const modules=['install-state.mjs','package-integrity.mjs','launch-guard.mjs','installed-launcher.mjs'];
+const modules=['install-state.mjs','package-integrity.mjs','launch-guard.mjs','start-menu.mjs','uninstall.mjs','installed-launcher.mjs'];
 const normalize=text=>text.replace(/\r\n/g,'\n');
 const digest=text=>createHash('sha256').update(normalize(text)).digest('hex');
 // Exact normalized bytes of the previously shipped Stage 22 launcher.
 // A marker comment alone is not evidence that an arbitrary script is ours.
-const legacyModules={'installed-launcher.mjs':new Set(['e145983817cf974117d6a9955f691aed8c5de3408ffc20a669cf2fc837ff2f50'])};
+const legacyModules={'installed-launcher.mjs':new Set([
+  'e145983817cf974117d6a9955f691aed8c5de3408ffc20a669cf2fc837ff2f50',
+  // v0.1.0-alpha
+  'b5facee456f32b6a62767dcbab7ee7fd5f15c76358483a0efa7f15673f3c7faf'
+])};
 function compatibleModule(name,current,wanted){
   return current.startsWith(managedMarker)&&(normalize(current)===normalize(wanted)||legacyModules[name]?.has(digest(current)));
 }
+// The uninstaller runs from a temporary copy so that it can remove its own folder.
+// Its last block is read in full before this file is deleted, and (goto) then
+// leaves the batch context so that cmd does not look for the file again.
+function uninstallerContent(){
+  return marker+[
+    'setlocal DisableDelayedExpansion',
+    'set "PP_ROOT=%~dp0."',
+    'set "PP_TEMP=%TEMP%\\pocketpc-uninstall-%RANDOM%%RANDOM%"',
+    'mkdir "%PP_TEMP%" || goto failed',
+    'for %%F in ('+modules.filter(name=>name!=='installed-launcher.mjs').join(' ')+') do copy /y "%~dp0%%F" "%PP_TEMP%\\%%F" >nul || goto failed',
+    'set "PP_NODE=node"',
+    'if exist "%~dp0runtime\\node.exe" (',
+    '  copy /y "%~dp0runtime\\node.exe" "%PP_TEMP%\\node.exe" >nul || goto failed',
+    '  set "PP_NODE=%PP_TEMP%\\node.exe"',
+    ')',
+    'cd /d "%PP_TEMP%"',
+    '(',
+    '  "%PP_NODE%" "%PP_TEMP%\\uninstall.mjs" "%PP_ROOT%" %* && (',
+    '    cd /d "%TEMP%" & rmdir /s /q "%PP_TEMP%" & pause & (goto) 2>nul & cmd /d /c exit 0',
+    '  ) || (',
+    '    cd /d "%TEMP%" & rmdir /s /q "%PP_TEMP%" & pause & (goto) 2>nul & cmd /d /c exit 1',
+    '  )',
+    ')',
+    ':failed',
+    'echo Could not prepare the uninstaller. Nothing was removed.',
+    'pause',
+    'exit /b 1',''
+  ].join('\r\n');
+}
 function launcherContent(action){
+  if(action==='uninstall')return uninstallerContent();
   return marker+[
     'setlocal DisableDelayedExpansion',
     'cd /d "%~dp0"',
@@ -116,19 +151,6 @@ async function attachRuntime(root,release,manifest){
   await atomicWrite(path,bytes);
   if((await fileRecord(root,'runtime/node.exe')).sha256!==expected.sha256)throw Error('Bootstrap runtime verification failed.');
 }
-async function ensureStopped(data){
-  const filename=join(data,'state.sqlite');
-  if(!await optionalFile(filename))return;
-  const db=new DatabaseSync(filename,{readOnly:true});
-  try{
-    if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_lock'").get())return;
-    const lease=db.prepare('SELECT pid FROM runtime_lock WHERE id=1').get();
-    if(!lease)return;
-    try{process.kill(Number(lease.pid),0)}
-    catch(error){if(error.code==='ESRCH')return;throw Error('Cannot confirm the PC host is stopped. Close it before upgrading.')}
-    throw Error('PocketPC is running. Close it before upgrading.');
-  }finally{db.close()}
-}
 function npmInstall(release,{portable}){
   if(!portable){
     const result=spawnSync('cmd.exe',['/d','/c','npm.cmd ci --ignore-scripts --omit=dev'],{cwd:release,stdio:'inherit',windowsHide:true});
@@ -138,14 +160,14 @@ function npmInstall(release,{portable}){
   const result=spawnSync(executable,['--input-type=module','-e',"await import('@simplewebauthn/server')"],{cwd:release,stdio:'inherit',windowsHide:true});
   if(result.error||result.status!==0)throw Error('Installed runtime check failed. Existing release and data were not changed.');
 }
-export async function installPackage(source,destination,installDependencies=npmInstall){
+export async function installPackage(source,destination,installDependencies=npmInstall,{startMenu}={}){
   destination=resolve(destination);await ordinaryDirectory(destination);
   return withInstallLock(destination,async()=>{
     await assertNoRunningLaunches(destination);
     const legacy=await inspectLaunchers(destination),state=await readState(destination);
     await inspectModules(destination,source);
     const releases=join(destination,'releases'),data=join(destination,'data');
-    await ordinaryDirectory(releases);await ordinaryDirectory(data);await ensureStopped(data);
+    await ordinaryDirectory(releases);await ordinaryDirectory(data);await assertHostStopped(data);
     if(state)await releaseDirectory(destination,state.active);
     if(legacy)await releaseDirectory(destination,legacy);
     if(state&&legacy&&state.active!==legacy)throw Error('Legacy launchers disagree with the active release.');
@@ -156,7 +178,7 @@ export async function installPackage(source,destination,installDependencies=npmI
     await installDependencies(release,{portable:manifest.kind==='portable'});
     await verifyPackage(release,packageFiles);
     await assertNoRunningLaunches(destination);
-    await ensureStopped(data);
+    await assertHostStopped(data);
     await attachRuntime(destination,release,manifest);
     await installModules(destination,release);
     // A legacy migration writes the old pointer before switching its launchers.
@@ -172,6 +194,11 @@ export async function installPackage(source,destination,installDependencies=npmI
       await atomicWrite(path,content);
     }
     await writeState(destination,name,state?.active??legacy);
+    // Shortcuts are a convenience: the release above is already installed.
+    if(startMenu){
+      try{await createStartMenu(destination,startMenu)}
+      catch(error){console.warn('PocketPC is installed, but Start menu entries were not created. '+error.message)}
+    }
     return release;
   });
 }
@@ -188,9 +215,25 @@ async function buildPortable(folder){
   await atomicWrite(join(folder,manifestName),JSON.stringify(manifest,null,2)+'\n');
   await verifyPackage(folder,packageFiles);
 }
+// The real Start menu is used only for the default installation. A chosen
+// destination gets no shortcuts unless a Start menu folder is also chosen.
+export function installOptions(args,env=process.env){
+  const options={};
+  for(let i=0;i<args.length;i+=2){
+    const key={'--destination':'destination','--start-menu':'startMenu'}[args[i]];
+    if(!key||!args[i+1]||key in options)throw Error('Usage: distribution.mjs install [--destination PATH] [--start-menu PATH]');
+    options[key]=args[i+1];
+  }
+  if(!options.destination){
+    if(!env.LOCALAPPDATA)throw Error('LOCALAPPDATA is unavailable.');
+    options.destination=join(env.LOCALAPPDATA,'PocketPC');
+    if(!options.startMenu&&env.APPDATA)options.startMenu=join(env.APPDATA,'Microsoft','Windows','Start Menu','Programs');
+  }
+  return options;
+}
 async function main(){
   if(process.platform!=='win32')throw Error('Windows distribution requires Windows.');
-  const [action,option,value]=process.argv.slice(2);
+  const [action,...rest]=process.argv.slice(2),[option]=rest;
   if(action==='package'&&(!option||option==='--portable')){
     const version=JSON.parse(await readFile(join(sourceRoot,'package.json'),'utf8')).version;
     const dist=join(sourceRoot,'dist');await ordinaryDirectory(dist);
@@ -201,13 +244,15 @@ async function main(){
     const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','$ErrorActionPreference=\'Stop\'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($env:POCKETPC_PACKAGE_SOURCE,$env:POCKETPC_PACKAGE_ZIP,[IO.Compression.CompressionLevel]::Optimal,$true)'],{env:{...process.env,POCKETPC_PACKAGE_SOURCE:folder,POCKETPC_PACKAGE_ZIP:zip},stdio:'inherit',windowsHide:true});
     if(result.error||result.status!==0)throw Error('ZIP creation failed. The package folder is available: '+folder);
     console.log('Package created: '+zip);
-  }else if(action==='install'&&(!option||(option==='--destination'&&value))){
-    if(!value&&!process.env.LOCALAPPDATA)throw Error('LOCALAPPDATA is unavailable.');
-    const destination=value??join(process.env.LOCALAPPDATA,'PocketPC');
-    await installPackage(sourceRoot,destination);
-    console.log('Installed. Open '+join(destination,'PocketPC.cmd'));
+  }else if(action==='install'){
+    const {destination,startMenu}=installOptions(rest);
+    await installPackage(sourceRoot,destination,npmInstall,{startMenu});
+    const listed=await recordedStartMenu(destination);
+    console.log('Installed in '+destination);
+    console.log('Next: open '+(listed?'"Set up PocketPC" and then "PocketPC" from the Start menu (PocketPC folder).':'Setup PocketPC.cmd and then PocketPC.cmd in that folder.'));
+    console.log('To check or remove it: PocketPC status.cmd, Uninstall PocketPC.cmd.');
     console.log('Data stays in '+join(destination,'data')+'. Existing source checkout data is not migrated.');
-  }else throw Error('Usage: distribution.mjs package [--portable] | install [--destination PATH]');
+  }else throw Error('Usage: distribution.mjs package [--portable] | install [--destination PATH] [--start-menu PATH]');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))
   main().catch(error=>{console.error(error.message);process.exitCode=1});

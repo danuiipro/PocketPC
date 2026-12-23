@@ -25,9 +25,10 @@ function Find($form, $name) { $form.Controls.Find($name, $true)[0] }
 $script:opened = @()
 $script:fail = $false
 $action = [Action[string]]{ param($path) if ($script:fail) { throw 'fixture shell failure' }; $script:opened += $path }
-$form = $type.GetMethod('CreateSuccessForm', $static).Invoke($null, [object[]]@($Folder, $action))
+$form = $type.GetMethod('CreateSuccessForm', $static).Invoke($null, [object[]]@($Folder, $action, $true))
 $result = @{ path = (Find $form 'InstallPath').Text; open = (Find $form 'OpenFolder').Text; close = (Find $form 'Close').Text }
 $result.openedBeforeClick = $script:opened.Count
+$result.next = (Find $form 'Next').Text
 Press (Find $form 'OpenFolder')
 $result.opened = @($script:opened)
 $script:fail = $true
@@ -75,6 +76,7 @@ test('Windows installer success actions and headless failures',{skip,timeout:180
     assert.equal(result.path,folder);
     assert.equal(result.open,'Open install folder');assert.equal(result.close,'Close');
     assert.equal(result.openedBeforeClick,0);
+    assert.match(result.next,/Start menu.*Set up PocketPC.*No workspace was started/);
     assert.deepEqual(result.opened,[folder]);
     assert.match(result.failure,/still installed.*fixture shell failure/);
     assert.equal(result.afterFailure,'None');assert.equal(result.afterClose,'Cancel');
@@ -89,6 +91,10 @@ test('Windows installer success actions and headless failures',{skip,timeout:180
     const broken=headless(['--destination',destination]);
     assert.equal(broken.status,1);assert.notEqual(broken.stderr.trim(),'');
     assert(!existsSync(destination));
+    const menu=join(fixture,'never a menu');
+    assert.match(headless(['--destination',destination,'--start-menu','relative']).stderr,/Start menu folder must be an absolute path/);
+    assert.equal(headless(['--destination',destination,'--start-menu',menu]).status,1);
+    assert(!existsSync(destination)&&!existsSync(menu));
     assert.deepEqual((await readdir(temp)).filter(name=>name.startsWith('pp-')),[]);
   }finally{await cleanup(fixture)}
 });

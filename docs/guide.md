@@ -339,6 +339,12 @@ The installer checks a SHA-256 file manifest, stages an entirely new release, ve
 
 Use **Rollback PocketPC.cmd** only to restore a prior verified release before the newly selected version has first been launched. This conservative restriction avoids running old code against a potentially migrated database. It does not delete any releases or modify workspace files. If an interruption leaves an installation lock, first confirm that no installer is running; do not remove the lock while installation is active. Make a separate backup of the installed data directory while PocketPC is stopped before important upgrades. Existing development-checkout data is never automatically migrated.
 
+## Start menu and uninstall
+
+The default installation adds a **PocketPC** folder to the current user's Start menu: **Set up PocketPC** (run this first), **PocketPC** (starts the PC host), **PocketPC status** (shows what to run next), tools, recovery and **Uninstall PocketPC**. An installation into a custom destination adds no shortcuts. Nothing is added to Windows startup, the registry, services or the firewall, and no administrator rights are used. PocketPC is not listed in Windows **Installed apps**; uninstall it from the Start menu or with **Uninstall PocketPC.cmd** in the installation folder.
+
+Close PocketPC and its tools first. Uninstall removes the installed releases, runtime, launchers and its own shortcuts, and **keeps the data folder by default**, so installing again continues with the same setup. To delete the data too, type **DELETE DATA** when asked; this cannot be undone. Files in approved folders are never deleted. Files that PocketPC did not install, or that changed since installation, are left in place and listed.
+
 ## Installed release status and recovery
 
 Starting with the updated Windows installer, **PocketPC status.cmd** reports the selected release, the previous release, package checksum validity, running launch records and whether a rollback is available before first launch. Checking status or cancelling the tools menu does not mark the selected release as started. Use **Recovery PocketPC.cmd** in an installed workspace (or option 8 from PocketPC tools) to open the encrypted recovery utility with the installed database as its default source.

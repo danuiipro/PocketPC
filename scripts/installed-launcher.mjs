@@ -73,6 +73,13 @@ export async function dispatch(root,action,run=runNode,choose=selectTool){
     console.log('Running launch records: '+report.launches.running+'; stale: '+report.launches.stale+'; unknown: '+report.launches.unknown);
     console.log('Rollback before first launch: '+(report.rollbackAvailable?'available':'unavailable'));
     console.log('Package hashes are integrity checks, not publisher signatures.');
+    const data=join(root,'data');
+    console.log('Installed in: '+resolve(root));
+    console.log('Data (kept by uninstall): '+data);
+    console.log('Next: '+(report.active.integrity!=='verified'?'run the PocketPC installer again to repair this installation.':
+      report.launches.running?'PocketPC or one of its tools is open. Close it before upgrading or uninstalling.':
+      await optionalFile(join(data,'config.json'))?'open PocketPC to start the PC host (PocketPC.cmd).':
+      'open Set up PocketPC to choose your approved folders (Setup PocketPC.cmd).'));
     return report.active.integrity==='verified'&&!report.launches.unknown?0:1;
   }
   if(action==='rollback'){

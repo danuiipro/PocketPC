@@ -22,19 +22,27 @@ internal static class Setup
     {
         bool interactive = args.Length == 0;
         string destination = null;
+        string startMenu = null;
         try
         {
             if (interactive)
             {
                 Application.EnableVisualStyles();
                 destination = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PocketPC");
-                if (MessageBox.Show("Install PocketPC 0.1.0 Alpha for the current Windows user?\n\n" + destination + "\n\nExisting PocketPC data is preserved. This installer is an unsigned experimental preview. Do not use sensitive files.\n\nOriginally developed by danuiipro.", "PocketPC Setup", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return 0;
+                startMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+                if (MessageBox.Show("Install PocketPC 0.1.0 Alpha for the current Windows user?\n\n" + destination + "\n\nStart menu shortcuts are added for this user. Existing PocketPC data is preserved. This installer is an unsigned experimental preview. Do not use sensitive files.\n\nOriginally developed by danuiipro.", "PocketPC Setup", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return 0;
             }
             else if (args.Length == 2 && args[0] == "--destination") destination = args[1];
+            else if (args.Length == 4 && args[0] == "--destination" && args[2] == "--start-menu") { destination = args[1]; startMenu = args[3]; }
             else return 2;
             if (String.IsNullOrWhiteSpace(destination) || !Path.IsPathRooted(destination)) throw new InvalidOperationException("Installation requires an absolute destination.");
             destination = Path.GetFullPath(destination);
-            Install(destination);
+            if (!String.IsNullOrEmpty(startMenu))
+            {
+                if (!Path.IsPathRooted(startMenu)) throw new InvalidOperationException("The Start menu folder must be an absolute path.");
+                startMenu = Path.GetFullPath(startMenu);
+            }
+            Install(destination, startMenu);
         }
         catch (Exception error)
         {
@@ -42,16 +50,16 @@ internal static class Setup
             else Console.Error.WriteLine(error.Message);
             return 1;
         }
-        if (interactive) ShowSuccess(destination);
+        if (interactive) ShowSuccess(destination, !String.IsNullOrEmpty(startMenu) && File.Exists(Path.Combine(startMenu, "PocketPC", "PocketPC.lnk")));
         return 0;
     }
 
     // Runs only after a successful install: nothing here may turn that into a reported failure.
-    private static void ShowSuccess(string destination)
+    private static void ShowSuccess(string destination, bool startMenu)
     {
         try
         {
-            using (var form = CreateSuccessForm(destination, path => OpenFolder(path, Process.Start))) form.ShowDialog();
+            using (var form = CreateSuccessForm(destination, path => OpenFolder(path, Process.Start), startMenu)) form.ShowDialog();
         }
         catch (Exception)
         {
@@ -60,14 +68,14 @@ internal static class Setup
         }
     }
 
-    private static Form CreateSuccessForm(string destination, Action<string> openFolder)
+    private static Form CreateSuccessForm(string destination, Action<string> openFolder, bool startMenu)
     {
         var form = new Form { Text = "PocketPC Setup", Font = SystemFonts.MessageBoxFont, AutoScaleMode = AutoScaleMode.Font, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterScreen };
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12) };
         var heading = new Label { Text = "PocketPC is installed in:", AutoSize = true };
         // Read-only text box so the whole path is visible and can be copied.
         var location = new TextBox { Name = "InstallPath", Text = destination, ReadOnly = true, Multiline = true, Size = new Size(440, 48) };
-        var next = new Label { Text = "Open Setup PocketPC.cmd in that folder, then use PocketPC.cmd to open the workspace. No workspace was started.", AutoSize = true, MaximumSize = new Size(440, 0) };
+        var next = new Label { Name = "Next", Text = (startMenu ? "Next: in the Start menu, PocketPC folder, open Set up PocketPC, then PocketPC." : "Next: open Setup PocketPC.cmd in that folder, then use PocketPC.cmd to open the workspace.") + " No workspace was started.", AutoSize = true, MaximumSize = new Size(440, 0) };
         var status = new Label { Name = "Status", AutoSize = true, MaximumSize = new Size(440, 0), Visible = false };
         var buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         var open = new Button { Name = "OpenFolder", Text = "Open install folder", AutoSize = true };
@@ -103,7 +111,7 @@ internal static class Setup
         using (start(info)) { }
     }
 
-    private static void Install(string destination)
+    private static void Install(string destination, string startMenu)
     {
         // Extract the embedded, build-verified portable ZIP into a unique staging directory.
         string staging = Path.Combine(Path.GetTempPath(), "pp-" + Path.GetRandomFileName());
@@ -150,7 +158,7 @@ internal static class Setup
             string node = Path.Combine(root, "runtime", "node.exe");
             string script = Path.Combine(root, "scripts", "distribution.mjs");
             if (!File.Exists(node) || !File.Exists(script)) throw new InvalidDataException("Incomplete portable package.");
-            var info = new ProcessStartInfo(node, Quote(script) + " install --destination " + Quote(destination));
+            var info = new ProcessStartInfo(node, Quote(script) + " install --destination " + Quote(destination) + (String.IsNullOrEmpty(startMenu) ? "" : " --start-menu " + Quote(startMenu)));
             info.WorkingDirectory = root;
             info.UseShellExecute = false;
             info.CreateNoWindow = true;

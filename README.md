@@ -42,7 +42,7 @@ This is an early development build, **not a production service**. Alpha evaluati
 
 ## Try the Alpha
 
-Download [PocketPC 0.1.0 Alpha](https://github.com/danuiipro/PocketPC/releases/tag/v0.1.0-alpha) from GitHub Releases and use the Assets section. On Windows, use **PocketPC-Setup-0.1.0.exe** or extract the portable ZIP and run **Install PocketPC.cmd**. Then run **Setup PocketPC.cmd** and **PocketPC.cmd** from the installed location. The unsigned installer uses the same verified portable package and installs for the current user without elevation; it does not start the workspace. Do not bypass security warnings. Use disposable sample files and keep workspace credentials private.
+Download [PocketPC 0.1.0 Alpha](https://github.com/danuiipro/PocketPC/releases/tag/v0.1.0-alpha) from GitHub Releases and use the Assets section. On Windows, use **PocketPC-Setup-0.1.0.exe** or extract the portable ZIP and run **Install PocketPC.cmd**. Then open **Set up PocketPC** and **PocketPC** from the PocketPC folder in the Start menu (or the matching .cmd files in the installed location). **PocketPC status** shows what to run next; **Uninstall PocketPC** removes the application and keeps your data by default. The unsigned installer uses the same verified portable package and installs for the current user without elevation; it does not start the workspace. Do not bypass security warnings. Use disposable sample files and keep workspace credentials private.
 
 Follow the [Alpha testing guide](docs/alpha-testing.md) for Windows, optional Android and app-free browser recipient tests.
 
