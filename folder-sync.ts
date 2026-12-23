@@ -267,15 +267,15 @@ export class FolderSync {
       }catch{/* Leave any path that cannot be verified untouched. */}
     };
     // All data is streamed with bounded buffers; never stage a large file in SQLite or browser memory.
-    const stream=async(input:FileHandle,output:FileHandle|undefined,phase:string)=>{
+    const stream=async(input:FileHandle,output:FileHandle|undefined,phase:string,check=active)=>{
       const hash=createHash('sha256');
       const buffer=Buffer.alloc(1024*1024);
       let offset=0;
       try {
         progress(0,phase);
         while(offset<opened.file.size){
-          active();
-          if(offset%(16*1024*1024)===0)await checkRoot();
+          check();
+          if(check===active&&offset%(16*1024*1024)===0)await checkRoot();
           const count=Math.min(buffer.length,opened.file.size-offset);
           const {bytesRead}=await input.read(buffer,0,count,offset);
           if(bytesRead!==count)throw new Error('Copy stopped: file changed or read was incomplete.');
@@ -292,7 +292,7 @@ export class FolderSync {
           offset+=count;
           progress(offset,phase);
         }
-        active();
+        check();
         return hash.digest('hex');
       } finally {buffer.fill(0)}
     };
@@ -328,8 +328,11 @@ export class FolderSync {
         await moveWithoutReplacing(staging,destination);
         const published=await open(destination,'r');
         try {
-          targetInfo=await published.stat();
-          if(await stream(published,undefined,'verifying')!==digest)throw new Error('Destination verification failed.');
+          const info=await published.stat();
+          // Cleanup may delete the destination only once it is proven to be our
+          // copy, so this check finishes even if the copy is being cancelled.
+          if(await stream(published,undefined,'verifying',()=>{})!==digest)throw new Error('Destination verification failed.');
+          targetInfo=info;
         } finally {await published.close()}
       }
       await verifyPath(destination,targetInfo!,opened.file.size);

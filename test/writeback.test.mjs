@@ -150,3 +150,32 @@ test('returns and PC copies work without hard links and leave no partial file', 
   await assert.rejects(copy('second.txt'));
   assert.deepEqual(await listing(root), [job(db).finalName, 'report.txt', 'slides.txt'].sort());
 });
+
+test('cleanup after a copy removes only a proven copy', windows, async t => {
+  const { root, db, sync } = await setup(t);
+  const source = join(root, '..', 'source');
+  await mkdir(source);
+  await writeFile(join(source, 'slides.txt'), body);
+  const from = new FolderSync(db, await fsp.realpath(source), false, undefined, undefined, true);
+  await from.scan(100);
+  const destination = join(root, 'slides.txt'), other = Buffer.alloc(body.length, 66);
+  let published = false, allowed = true;
+  const copy = () => sync.copyOpened(from, from.liveFiles()[0].id, 'slides.txt', sync.writeTarget().identity, () => allowed, () => {});
+  replace('link', async () => { throw fail('EPERM'); });
+  // Another program takes the name between publication and verification.
+  replace('open', async (path, ...rest) => {
+    if (path === destination && rest[0] === 'r') { await real.unlink(path); await writeFile(path, other); }
+    return real.open(path, ...rest);
+  });
+  await assert.rejects(copy(), /verification failed/);
+  assert.deepEqual(await readFile(destination), other);
+  await real.unlink(destination);
+  // Cancelling right after publication still removes our own copy.
+  replace('open', async (path, ...rest) => {
+    if (path === destination && rest[0] === 'r') { published = true; allowed = false; }
+    return real.open(path, ...rest);
+  });
+  await assert.rejects(copy(), /cancelled/);
+  assert.equal(published, true);
+  assert.equal((await listing(root)).includes('slides.txt'), false);
+});
