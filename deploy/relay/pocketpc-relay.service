@@ -1,0 +1,66 @@
+# PocketPC relay (rendezvous-server.ts), loopback only, behind the TLS proxy.
+[Unit]
+Description=PocketPC relay (loopback only)
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=pocketpc-relay
+Group=pocketpc-relay
+WorkingDirectory=/opt/pocketpc-relay/current
+ExecStart=/usr/bin/node /opt/pocketpc-relay/current/rendezvous-server.ts
+Environment=NODE_ENV=production
+Environment=POCKETPC_RENDEZVOUS_PORT=4197
+# Root-owned, mode 0600. Holds only POCKETPC_RENDEZVOUS_HOSTS.
+EnvironmentFile=/etc/pocketpc-relay/relay.env
+# Applied after the environment file: this unit cannot be switched off loopback.
+UnsetEnvironment=POCKETPC_RENDEZVOUS_BIND POCKETPC_RENDEZVOUS_HOST_PEERS POCKETPC_RENDEZVOUS_RECIPIENT_PEERS
+UnsetEnvironment=POCKETPC_RENDEZVOUS_TLS_CERT POCKETPC_RENDEZVOUS_TLS_KEY POCKETPC_RENDEZVOUS_DEVICES_DB NODE_OPTIONS
+Restart=on-failure
+RestartSec=5
+
+# Network: loopback traffic only, and only the relay port may be bound.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_UNIX
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp:4197
+
+# Filesystem: read-only. The relay keeps its state in memory.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+UMask=0077
+
+# Privileges and kernel surface.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# MemoryDenyWriteExecute is deliberately absent: the Node.js JIT needs it off.
+
+# Resource bounds for a 1 vCPU / 2 GB host.
+MemoryMax=256M
+TasksMax=64
+LimitNOFILE=1024
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
