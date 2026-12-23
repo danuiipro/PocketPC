@@ -61,6 +61,8 @@ test('Windows installer success actions and headless failures',{skip,timeout:180
     const temp=join(fixture,'temp'),folder=join(fixture,'install folder');
     await mkdir(temp);await mkdir(folder);
     const env={...process.env,TEMP:temp,TMP:temp};
+    // A PowerShell 7 parent leaves module paths that Windows PowerShell cannot load; let it rebuild them.
+    for(const name of Object.keys(env))if(name.toUpperCase()==='PSMODULEPATH')delete env[name];
     // Deliberately not a ZIP: a headless run fails during extraction and can never install anything.
     const payload=join(fixture,'payload.zip'),exe=join(fixture,'setup.exe'),script=join(fixture,'probe.ps1');
     await writeFile(payload,'not a package');await writeFile(script,probe);
