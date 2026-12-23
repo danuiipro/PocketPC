@@ -460,9 +460,15 @@ function forgetOwner({preserveStored=false}={}) {
   renderSignIn();
 }
 
+function moveSaveControls(job) {
+  const targets = job.blocked ? (state.sync.targets ?? []).filter(target => target.folder !== job.folder) : [];
+  if (!targets.length) return '';
+  return '<div class="actions"><select aria-label="Another PC folder">' + targets.map(target => '<option value="' + escape(target.id) + '">' + escape(targetLabel(target)) + '</option>').join('') + '</select><button class="secondary" data-move-save="' + escape(job.id) + '">Save there instead</button></div>';
+}
+
 function syncDetails() {
   const sync = state.sync;
-  const saves = state.jobs.length ? '<h3>PC saves</h3><ul class="pc-saves">' + state.jobs.map(job => '<li><strong>' + escape(job.finalName || job.name) + '</strong><small class="' + (job.state === 'saved' ? 'sync-ok' : 'offline-copy') + '">' + escape(job.folder) + ' / ' + escape(job.state === 'saved' ? 'Saved to PC' : job.error || 'Waiting for the selected PC folder') + '</small></li>').join('') + '</ul>' : '';
+  const saves = state.jobs.length ? '<h3>PC saves</h3><ul class="pc-saves">' + state.jobs.map(job => '<li><strong>' + escape(job.finalName || job.name) + '</strong><small class="' + (job.state === 'saved' ? 'sync-ok' : 'offline-copy') + '">' + escape(job.folder) + ' / ' + escape(job.state === 'saved' ? 'Saved to PC' : job.error || 'Waiting for the selected PC folder') + '</small>' + moveSaveControls(job) + '</li>').join('') + '</ul>' : '';
   const freshness=workspaceConnected?'':'<p class="muted">Last-known folder and save state. '+escape(lastSeenText())+'</p>';
   if (!sync.configured) return freshness+'<p>Choose a folder on your PC to enable synchronization. Synced data stays in PocketPC.</p>' + saves;
   const folders = sync.folders ?? [sync];
@@ -1553,6 +1559,13 @@ function saveDownload(blob, name) {
 }
 
 async function onClick(event) {
+  const move = event.target.closest('[data-move-save]');
+  if (move) {
+    const target = move.parentElement.querySelector('select').value;
+    await api('write-jobs/' + encodeURIComponent(move.dataset.moveSave) + '?target=' + encodeURIComponent(target), { method: 'POST' }, true);
+    await refreshSync();
+    return;
+  }
   const button = event.target.closest('button');
   if (!button) return;
   const data = button.dataset;

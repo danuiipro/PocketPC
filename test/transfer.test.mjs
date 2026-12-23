@@ -267,6 +267,10 @@ test('persistent workspaces, transfers, approval, shared login and isolation', a
       assert.equal((await current()).length, 3);
       await scanner.scan();
       assert.equal((await current()).length, 3);
+      // A save that was not refused cannot be moved, and moving needs a session.
+      const [savedJob] = await json('/api/write-jobs', 'GET', syncOwner);
+      assert.equal((await request('/api/write-jobs/' + savedJob.id + '?target=x', 'POST', syncOwner)).status, 409);
+      assert.equal((await request('/api/write-jobs/' + savedJob.id + '?target=x', 'POST')).status, 401);
       // Confirm an already-published file can be acknowledged after a restart.
       await scanner.stop();
       const recovering = await json('/api/files?name=recover.txt&saveToPc=1', 'POST', syncOwner, bytes, 201);

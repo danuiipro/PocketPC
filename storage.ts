@@ -18,6 +18,7 @@ export type WriteJob = {
   finalName: string | null; state: string; error: string | null; savedAt: number | null;
 };
 
+export const unsafeTargetError = 'This drive cannot save safely. The return stays in PocketPC.';
 export const token = () => randomBytes(24).toString('base64url');
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const deadline = (minutes: number) => Date.now() + minutes * 60_000;
@@ -445,8 +446,17 @@ export class Storage {
   }
 
   writeJobs() {
-    return this.db.prepare(`SELECT write_jobs.id, files.name, write_jobs.folder, state, finalName, error, savedAt
-      FROM write_jobs JOIN files ON write_jobs.fileId = files.id ORDER BY write_jobs.rowid DESC`).all();
+    return this.db.prepare(`SELECT write_jobs.id, files.name, write_jobs.folder, state, finalName, error, savedAt,
+      (state = 'pending' AND error IS ?) AS blocked
+      FROM write_jobs JOIN files ON write_jobs.fileId = files.id ORDER BY write_jobs.rowid DESC`).all(unsafeTargetError);
+  }
+
+  // Only a job refused before publication may move, so no copy can exist in the
+  // old folder. The single row means the old folder can never save it later.
+  retargetWrite(id: string, target: WriteTarget) {
+    return this.db.prepare(`UPDATE write_jobs SET source = ?, identity = ?, folder = ?, finalName = NULL, error = NULL
+      WHERE id = ? AND state = 'pending' AND error = ? AND NOT (source = ? AND identity = ?)`)
+      .run(target.source, target.identity, target.folder, id, unsafeTargetError, target.source, target.identity).changes === 1;
   }
 
   pendingWrites(target: WriteTarget) {
@@ -454,12 +464,14 @@ export class Storage {
       .all(target.source, target.identity) as WriteJob[];
   }
 
-  planWrite(id: string, name: string) {
-    this.db.prepare("UPDATE write_jobs SET finalName = ?, error = NULL WHERE id = ? AND state = 'pending'").run(name, id);
+  planWrite(job: WriteJob, name: string) {
+    return this.db.prepare("UPDATE write_jobs SET finalName = ?, error = NULL WHERE id = ? AND source = ? AND identity = ? AND state = 'pending'")
+      .run(name, job.id, job.source, job.identity).changes === 1;
   }
 
-  writeError(id: string, error: string) {
-    this.db.prepare("UPDATE write_jobs SET error = ? WHERE id = ? AND state = 'pending'").run(error, id);
+  writeError(job: WriteJob, error: string) {
+    this.db.prepare("UPDATE write_jobs SET error = ? WHERE id = ? AND source = ? AND identity = ? AND state = 'pending'")
+      .run(error, job.id, job.source, job.identity);
   }
 
   completeWrite(job: WriteJob, relativePath: string, finalName: string, digest: string, file: StoredFile) {

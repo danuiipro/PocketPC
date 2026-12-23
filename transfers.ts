@@ -730,6 +730,12 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
     });
     if (section === 'sync' && method === 'GET' && !id) return sendJson(res,200,workspaceSync());
     if (section === 'write-jobs' && method === 'GET' && !id) return sendJson(res,200,workspaceJobs());
+    if (section === 'write-jobs' && method === 'POST' && id && !action && owner === 'shared') {
+      const destination = url.searchParams.get('target') ? target : undefined;
+      if (!destination || !db.retargetWrite(id, destination)) return fail(409, 'This save cannot be moved right now. Choose another writable folder and try again.');
+      db.audit(baseScope, 'storage', 'Moved a blocked PC save to another approved folder.');
+      return sendJson(res, 200, workspaceJobs());
+    }
     if(section==='uploads' && id){
       const context={owner,binding,scope,authorized:()=>authenticatedOwner(false)===owner&&db.sessionRole(binding,scope,currentPeer)==='owner',
         target:(targetId:string)=>owner==='shared'?folderSync?.writeTarget(targetId):undefined};

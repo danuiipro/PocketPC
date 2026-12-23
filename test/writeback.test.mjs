@@ -85,3 +85,25 @@ test('a lost receipt after publication does not create a second copy', async t =
   await sync.scan();
   await assertSavedOnce(root, db);
 });
+
+test('a blocked return moves to another folder and the first one never saves it', async t => {
+  const { root, db, sync } = await setup(t);
+  const other = join(root, '..', 'other');
+  await mkdir(other);
+  const second = new FolderSync(db, await fsp.realpath(other), true);
+  await second.scan();
+  assert.equal(db.retargetWrite('job0000001', second.writeTarget()), false);
+  replace('link', async () => { throw fail('EPERM'); });
+  await sync.scan();
+  assert.equal(db.writeJobs()[0].blocked, 1);
+  assert.equal(db.retargetWrite('job0000001', sync.writeTarget()), false);
+  assert.equal(db.retargetWrite('job0000001', second.writeTarget()), true);
+  restore();
+  await sync.scan();
+  await second.scan();
+  await sync.scan();
+  assert.deepEqual(await listing(root), ['report.txt']);
+  assert.deepEqual(await listing(other), ['report.txt']);
+  assert.deepEqual(await readFile(join(other, 'report.txt')), body);
+  assert.equal(job(db).state, 'saved');
+});

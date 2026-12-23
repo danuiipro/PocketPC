@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath, link, unlink, mkdir, statfs } from 'node:fs/promises';
 import { basename, dirname, join, resolve, extname, isAbsolute, relative, parse } from 'node:path';
 import { homedir } from 'node:os';
-import { Storage, hash } from './storage.ts';
+import { unsafeTargetError, Storage, hash } from './storage.ts';
 import type { Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import type { WriteTarget, WriteJob } from './storage.ts';
@@ -43,7 +43,7 @@ export type SyncStatus = {
 };
 
 class UnsafeTarget extends Error {
-  constructor() { super('This drive cannot save safely. The return stays in PocketPC.'); }
+  constructor() { super(unsafeTargetError); }
 }
 
 export class FolderSync {
@@ -398,7 +398,8 @@ export class FolderSync {
       }
       if (status !== 'absent') throw new Error('No free filename');
     }
-    this.db.planWrite(job.id, name);
+    // The owner may have moved this job since it was listed.
+    if (!this.db.planWrite(job, name)) return;
     if (status !== 'same') {
       const tmpName = '.pocketpc-' + job.id + '-' + randomBytes(8).toString('hex') + '.part';
       const tmp = join(root, tmpName);
@@ -442,7 +443,7 @@ export class FolderSync {
       if (this.blocked()) break;
       try { await this.saveJob(root, job); }
       catch (error) {
-        this.db.writeError(job.id, error instanceof UnsafeTarget ? error.message : 'Could not save safely. PocketPC will retry.');
+        this.db.writeError(job, error instanceof UnsafeTarget ? error.message : 'Could not save safely. PocketPC will retry.');
       }
     }
   }
