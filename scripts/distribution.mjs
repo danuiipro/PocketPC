@@ -12,7 +12,7 @@ export const sourceRoot=fileURLToPath(new URL('../',import.meta.url));
 export const packageFiles=Object.freeze([
   'package.json','package-lock.json','README.md','SECURITY.md','LICENSE','NOTICE',
   'PocketPC.cmd','Setup PocketPC.cmd','PocketPC tools.cmd','Install PocketPC.cmd','Recovery PocketPC.cmd',
-  'auth-setup.ts','auth.ts','config.ts','connection-check.ts','connection-probe.ts','cloud-policy.ts','cloud-server.ts','devices.ts','file-types.ts','folder-sync.ts','listen-policy.ts',
+  'auth-setup.ts','auth.ts','config.ts','connection-check.ts','connection-probe.ts','cloud-policy.ts','cloud-server.ts','devices.ts','file-types.ts','folder-sync.ts','listen-policy.ts','publish.ts',
   'maintenance.ts','network-policy.ts','network-setup.ts','passkeys.ts','pc-copies.ts','pc-admission.ts','server.ts','setup.ts','storage.ts','transfers.ts','resumable.ts','vault.ts','workspace-health.ts','workspace-recovery.ts','recovery.ts','rendezvous.ts','rendezvous-server.ts','rendezvous-client.ts','relay-transfer.ts','relay-devices.ts','relay-bridge.ts','relay-network.ts','relay-admission.ts','relay-check.ts','relay-profile.ts','relay-setup.ts',
   'public/app.js','public/qr-pairing.js','public/qrcode-generator.js','public/qrcode-generator.LICENSE.txt','public/index.html','public/connect.html','public/connect.js','public/reachability.js','public/session-policy.js','public/offline-store.js','public/offline.html','public/offline.js','public/styles.css','public/sw.js','public/relay-receive.html','public/relay-receive.js','public/relay-receive.css',
   'public/offline-files.html','public/offline-files.js','public/cloud-sync.js',
@@ -20,7 +20,7 @@ export const packageFiles=Object.freeze([
   'docs/guide.md','docs/alpha-testing.md','scripts/distribution.mjs','scripts/package-integrity.mjs','scripts/install-state.mjs','scripts/installed-launcher.mjs','scripts/launch-guard.mjs','scripts/release-receipt.mjs',
   'test/auth.test.mjs','test/qr.test.mjs','test/browser.test.mjs','test/config.test.mjs','test/distribution.test.mjs','test/fixtures.mjs','test/live.test.mjs',
   'test/management.test.mjs','test/network.test.mjs','test/pc-copies.test.mjs','test/robustness.test.mjs',
-  'test/cloud.test.mjs','test/remote.test.mjs','test/resumable.test.mjs','test/transfer.test.mjs','test/vault.test.mjs','test/verify.mjs','test/workspace.test.mjs','test/health.test.mjs','test/recovery.test.mjs','test/legacy-installed-launcher-v1.txt','test/rendezvous.test.mjs'
+  'test/cloud.test.mjs','test/remote.test.mjs','test/resumable.test.mjs','test/transfer.test.mjs','test/vault.test.mjs','test/verify.mjs','test/workspace.test.mjs','test/health.test.mjs','test/recovery.test.mjs','test/legacy-installed-launcher-v1.txt','test/rendezvous.test.mjs','test/writeback.test.mjs','test/exfat.test.mjs'
 ]);
 export async function copyPackage(source,target){
   const existing=await optionalFile(join(source,manifestName));

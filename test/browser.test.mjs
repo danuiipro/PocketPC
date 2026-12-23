@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
 import fsp from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
+import childProcess from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdir, writeFile, readFile, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -234,6 +235,9 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
       if(dirname(String(to))===folder)throw Object.assign(new Error('EPERM'),{code:'EPERM'});
       return realLink(from,to);
     });
+    const realExecFile=childProcess.execFile;
+    mock.method(childProcess,'execFile',(file,args,options,done)=>
+      dirname(String(options?.env?.POCKETPC_MOVE_TO))===folder?done(Object.assign(new Error('ENOTSUP'),{code:'ENOTSUP'})):realExecFile(file,args,options,done));
     syncBuiltinESMExports();
     const saves=new DatabaseSync(process.env.POCKETPC_DB);
     try{

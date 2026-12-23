@@ -2,7 +2,9 @@ import { fixtureDirectory } from './fixtures.mjs';
 import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
 import fsp, { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
+import { moveWithoutReplacing } from '../publish.ts';
 import { join } from 'node:path';
 import { FolderSync } from '../folder-sync.ts';
 import { Storage } from '../storage.ts';
@@ -27,6 +29,12 @@ async function setup(t) {
   return { root, db, sync };
 }
 function replace(name, implementation) { mock.method(fsp, name, implementation); syncBuiltinESMExports(); }
+// Makes both publication methods fail, as on a drive PocketPC cannot write safely.
+function refusePublication() {
+  replace('link', async () => { throw fail('EPERM'); });
+  mock.method(childProcess, 'execFile', (...args) => args.at(-1)(fail('ENOTSUP')));
+  syncBuiltinESMExports();
+}
 function restore() { mock.restoreAll(); syncBuiltinESMExports(); }
 const job = db => db.db.prepare("SELECT state, finalName, error FROM write_jobs WHERE id = 'job0000001'").get();
 const listing = async root => (await readdir(root)).sort();
@@ -41,7 +49,7 @@ async function assertSavedOnce(root, db) {
 
 test('a folder without safe publication never exposes a partial copy', async t => {
   const { root, db, sync } = await setup(t);
-  replace('link', async () => { throw fail('EPERM'); });
+  refusePublication();
   // Interrupts any direct write to a final filename halfway through.
   replace('open', async (path, ...rest) => {
     const handle = await real.open(path, ...rest);
@@ -93,7 +101,7 @@ test('a blocked return moves to another folder and the first one never saves it'
   const second = new FolderSync(db, await fsp.realpath(other), true);
   await second.scan();
   assert.equal(db.retargetWrite('job0000001', second.writeTarget()), false);
-  replace('link', async () => { throw fail('EPERM'); });
+  refusePublication();
   await sync.scan();
   assert.equal(db.writeJobs()[0].blocked, 1);
   assert.equal(db.retargetWrite('job0000001', sync.writeTarget()), false);
@@ -106,4 +114,39 @@ test('a blocked return moves to another folder and the first one never saves it'
   assert.deepEqual(await listing(other), ['report.txt']);
   assert.deepEqual(await readFile(join(other, 'report.txt')), body);
   assert.equal(job(db).state, 'saved');
+});
+
+const windows = { skip: process.platform !== 'win32' && 'Windows only' };
+
+test('the move used without hard links never replaces a file', windows, async () => {
+  const directory = await fixtureDirectory('pocketpc-move-test-');
+  const from = join(directory, "from it's $(x).part"), to = join(directory, 'to [1] & more.txt');
+  await writeFile(from, body);
+  await writeFile(to, 'keep');
+  await assert.rejects(moveWithoutReplacing(from, to));
+  assert.equal(await readFile(to, 'utf8'), 'keep');
+  await real.unlink(to);
+  await moveWithoutReplacing(from, to);
+  assert.deepEqual(await readFile(to), body);
+  assert.deepEqual(await listing(directory), ['to [1] & more.txt']);
+});
+
+test('returns and PC copies work without hard links and leave no partial file', windows, async t => {
+  const { root, db, sync } = await setup(t);
+  const source = join(root, '..', 'source');
+  await mkdir(source);
+  await writeFile(join(source, 'slides.txt'), body);
+  const from = new FolderSync(db, await fsp.realpath(source), false, undefined, undefined, true);
+  await from.scan(100);
+  replace('link', async () => { throw fail('EPERM'); });
+  await sync.scan();
+  assert.equal(job(db).state, 'saved');
+  const copy = name => sync.copyOpened(from, from.liveFiles()[0].id, name, sync.writeTarget().identity, () => true, () => {});
+  await copy('slides.txt');
+  assert.deepEqual(await readFile(join(root, 'slides.txt')), body);
+  await assert.rejects(copy('slides.txt'), /already exists/);
+  mock.method(childProcess, 'execFile', (...args) => args.at(-1)(fail('EIO')));
+  syncBuiltinESMExports();
+  await assert.rejects(copy('second.txt'));
+  assert.deepEqual(await listing(root), [job(db).finalName, 'report.txt', 'slides.txt'].sort());
 });

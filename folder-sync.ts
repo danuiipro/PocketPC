@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath, link, unlink, mkdir, statfs } from 'node:fs/promises';
 import { basename, dirname, join, resolve, extname, isAbsolute, relative, parse } from 'node:path';
 import { homedir } from 'node:os';
+import { moveWithoutReplacing } from './publish.ts';
 import { unsafeTargetError, Storage, hash } from './storage.ts';
 import type { Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
@@ -41,6 +42,9 @@ export type SyncStatus = {
   lastScan: number | null;
   issues: { name: string; reason: string }[];
 };
+
+const noHardLinks = (error: unknown) =>
+  ['EPERM','EACCES','EISDIR','ENOSYS','ENOTSUP','EOPNOTSUPP','EXDEV'].includes((error as NodeJS.ErrnoException).code ?? '');
 
 class UnsafeTarget extends Error {
   constructor() { super(unsafeTargetError); }
@@ -315,15 +319,18 @@ export class FolderSync {
         await link(staging,destination);
         targetInfo=stageInfo;
       } catch(error) {
-        if(!['EPERM','EACCES','ENOTSUP','EOPNOTSUPP','EXDEV'].includes((error as NodeJS.ErrnoException).code??''))throw error;
-        // Some Windows or removable filesystems do not support hard links.
-        // Exclusive creation is non-atomic but still never replaces an existing file.
+        if(!noHardLinks(error))throw error;
+        // A move can change the file identity on these drives, so prove the
+        // published bytes by content.
+        await stage.close();
+        stage=undefined;
         await checkRoot();
-        target=await open(destination,'wx+');
-        targetInfo=await target.stat();
-        if(await stream(stage,target,'publishing')!==digest)throw new Error('Staging file changed.');
-        await target.sync();
-        if(await stream(target,undefined,'verifying')!==digest)throw new Error('Destination verification failed.');
+        await moveWithoutReplacing(staging,destination);
+        const published=await open(destination,'r');
+        try {
+          targetInfo=await published.stat();
+          if(await stream(published,undefined,'verifying')!==digest)throw new Error('Destination verification failed.');
+        } finally {await published.close()}
       }
       await verifyPath(destination,targetInfo!,opened.file.size);
       await verifySource();
@@ -418,8 +425,14 @@ export class FolderSync {
         // name directly is not allowed: an interruption would leave a partial file.
         try { await link(tmp, join(root, name)); }
         catch (error) {
-          if (!['EPERM','EACCES','ENOTSUP','EOPNOTSUPP','EXDEV'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-          throw new UnsafeTarget();
+          if (!noHardLinks(error)) throw error;
+          await this.verifyRoot();
+          try { await moveWithoutReplacing(tmp, join(root, name)); }
+          catch (moveError) {
+            // Only a destination that stayed empty may be moved to another folder.
+            if (await this.existing(root, name, file.bytes) === 'absent') throw new UnsafeTarget();
+            throw moveError;
+          }
         }
       } finally {
         if (created) {
