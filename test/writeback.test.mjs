@@ -159,23 +159,27 @@ test('cleanup after a copy removes only a proven copy', windows, async t => {
   const from = new FolderSync(db, await fsp.realpath(source), false, undefined, undefined, true);
   await from.scan(100);
   const destination = join(root, 'slides.txt'), other = Buffer.alloc(body.length, 66);
-  let published = false, allowed = true;
+  let allowed = true, afterMove;
   const copy = () => sync.copyOpened(from, from.liveFiles()[0].id, 'slides.txt', sync.writeTarget().identity, () => allowed, () => {});
   replace('link', async () => { throw fail('EPERM'); });
-  // Another program takes the name between publication and verification.
-  replace('open', async (path, ...rest) => {
-    if (path === destination && rest[0] === 'r') { await real.unlink(path); await writeFile(path, other); }
-    return real.open(path, ...rest);
+  const execFile = childProcess.execFile;
+  mock.method(childProcess, 'execFile', (...args) => {
+    const done = args.pop();
+    return execFile(...args, async (...result) => { await afterMove(); done(...result); });
   });
-  await assert.rejects(copy(), /verification failed/);
-  assert.deepEqual(await readFile(destination), other);
-  await real.unlink(destination);
-  // Cancelling right after publication still removes our own copy.
-  replace('open', async (path, ...rest) => {
-    if (path === destination && rest[0] === 'r') { published = true; allowed = false; }
-    return real.open(path, ...rest);
-  });
+  syncBuiltinESMExports();
+  // Cancelled right after the rename, while another file has taken the name:
+  // with different bytes and with the very same bytes.
+  for (const bytes of [other, body]) {
+    allowed = true;
+    afterMove = async () => { allowed = false; await real.unlink(destination); await writeFile(destination, bytes); };
+    await copy();
+    assert.deepEqual(await readFile(destination), bytes);
+    await real.unlink(destination);
+  }
+  // Cancelling before the rename leaves nothing behind.
+  allowed = true;
+  replace('link', async () => { allowed = false; throw fail('EPERM'); });
   await assert.rejects(copy(), /cancelled/);
-  assert.equal(published, true);
-  assert.equal((await listing(root)).includes('slides.txt'), false);
+  assert.deepEqual((await listing(root)).filter(name => name === 'slides.txt' || name.startsWith('.pocketpc-copy-')), []);
 });
