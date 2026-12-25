@@ -164,6 +164,19 @@ Replace CODE with the code displayed on your own phone. Do not approve unrecogni
 
 Live downloads and previews reject a file whose identity or metadata changed since indexing and revalidate approved directory ancestry. As with any live file stream, a file edited while it is already streaming can yield an interrupted or inconsistent download; use a verified cached snapshot for immutable delivery.
 
+#### Sending a whole folder
+
+Use **Drop > Send a folder** (also **Send or copy a folder** in the live browser). The recipient opens one link and receives a folder with its subfolders, never a zip. The link lasts ten minutes, shows only that folder, and can be revoked under **Shares & history**.
+
+- **A PC folder** (needs on-demand browsing; subfolders need nested folders). Files are read from the PC when downloaded. A file changed, paused or removed after the link was made is refused. The link ends on server restart or when your session ends.
+- **A folder from your browser** (drop it or choose it). It is staged in PocketPC until the link is revoked or expires. An unfinished upload expires after one hour. Choosing a folder through the picker does not include empty subfolders; dropping it does.
+
+**Saving.** Where the browser has a folder picker (Chrome and Edge on computers, Chrome 132 or later on Android) and the page is HTTPS or localhost, **Save folder** creates a new folder (adding a number if the name is taken), shows progress, resumes a dropped connection, checks every file's SHA-256 and offers to retry failed files while the page stays open. Closing the page stops the save and can leave one empty file in the new folder. Safari (including iPhone and iPad) and Firefox cannot create folders from a web page: they show the folder tree and download files one at a time.
+
+**Copy on PC** copies a whole PC folder into a new folder inside another writable approved folder. Existing names are refused. Each file is published only when complete; if the job fails or is cancelled, the new folder stays with the files already copied.
+
+**Limits.** Hidden, system, unsupported and linked items are left out (and, from a browser, empty files), and both sides are told how many. From a browser: 1,000 files, 25 MB each, 1 GB in total (shared with your workspace quota), 128 subfolders. From the PC: the live catalog limits (4 GiB per file, 5,000 files per folder, 20,000 in total, 128 folders). Both: six nested levels, 240 characters per relative path, and no more than 20 active links of all kinds when a folder link is created. Names that differ only by letter case are refused.
+
 #### Authenticator sign-in (optional)
 
 The workspace key plus a standard time-based one-time password (TOTP, RFC 6238) gives you a way to sign in again without someone at your PC. It also supports eight randomly generated one-use recovery codes. To enroll, stop PocketPC, open a terminal from the project directory, and run:

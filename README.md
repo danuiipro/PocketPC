@@ -24,6 +24,7 @@ Workspace, Files and Drop captured from the running Alpha with disposable test d
 | --- | --- |
 | PC workspace | Automatically synchronize approved PC folders; browse live files on demand, search, preview and organize copies. |
 | Drop | Send selected PC file copies to other phones, tablets or computers through a browser, using a recipient code or guest link. |
+| Folders | Send a whole folder as a folder (not a zip), or copy one between approved PC folders. |
 | File requests and returns | Collect a returned document, review it and save a new copy to an approved PC folder without overwriting the original. |
 | Offline access | Explicitly save encrypted device-local copies and queue uploads for a later verified retry. |
 | Access controls | Authenticator sign-in, passkeys, restricted device sessions, revocation and an independent encrypted-copy vault. |

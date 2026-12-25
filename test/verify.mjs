@@ -47,5 +47,5 @@ if(mode==='all'){
  if(!openssl)throw new Error('Full verification requires OpenSSL. Set POCKETPC_OPENSSL to an installed executable.');
  env.POCKETPC_OPENSSL=openssl;
 }
-if(mode==='all'||mode==='backend')run(['--test',...names.filter(name=>name!=='browser.test.mjs').map(name=>'test/'+name)]);
-if(mode==='all'||mode==='browser')run(['--test','test/browser.test.mjs']);
+if(mode==='all'||mode==='backend')run(['--test',...names.filter(name=>!name.endsWith('browser.test.mjs')).map(name=>'test/'+name)]);
+if(mode==='all'||mode==='browser')run(['--test','--test-concurrency=1',...names.filter(name=>name.endsWith('browser.test.mjs')).map(name=>'test/'+name)]);

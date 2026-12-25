@@ -20,7 +20,7 @@ export const packageFiles=Object.freeze([
   'docs/guide.md','docs/alpha-testing.md','scripts/distribution.mjs','scripts/package-integrity.mjs','scripts/install-state.mjs','scripts/installed-launcher.mjs','scripts/launch-guard.mjs','scripts/release-receipt.mjs',
   'test/auth.test.mjs','test/qr.test.mjs','test/browser.test.mjs','test/config.test.mjs','test/distribution.test.mjs','test/fixtures.mjs','test/live.test.mjs',
   'test/installer.test.mjs','test/management.test.mjs','test/network.test.mjs','test/pc-copies.test.mjs','test/robustness.test.mjs',
-  'test/cloud.test.mjs','test/remote.test.mjs','test/resumable.test.mjs','test/transfer.test.mjs','test/vault.test.mjs','test/verify.mjs','test/workspace.test.mjs','test/health.test.mjs','test/recovery.test.mjs','test/legacy-installed-launcher-v1.txt','test/rendezvous.test.mjs','test/writeback.test.mjs','test/exfat.test.mjs'
+  'test/cloud.test.mjs','test/remote.test.mjs','test/resumable.test.mjs','test/transfer.test.mjs','test/vault.test.mjs','test/verify.mjs','test/workspace.test.mjs','test/health.test.mjs','test/recovery.test.mjs','test/legacy-installed-launcher-v1.txt','test/rendezvous.test.mjs','test/writeback.test.mjs','test/exfat.test.mjs','test/folder-transfer.test.mjs','test/folder-browser.test.mjs'
 ]);
 export async function copyPackage(source,target){
   const existing=await optionalFile(join(source,manifestName));
