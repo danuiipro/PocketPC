@@ -91,6 +91,7 @@ const routes = new Map([
   ['/install.js', ['install.js', 'text/javascript; charset=utf-8']],
   ['/sw.js', ['sw.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/folder-drop.js', ['folder-drop.js', 'text/javascript; charset=utf-8']],
   ['/qr-pairing.js', ['qr-pairing.js', 'text/javascript; charset=utf-8']],
   ['/qrcode-generator.js', ['qrcode-generator.js', 'text/javascript; charset=utf-8']],
   ['/qrcode-generator.LICENSE.txt', ['qrcode-generator.LICENSE.txt', 'text/plain; charset=utf-8']],

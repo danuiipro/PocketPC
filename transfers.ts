@@ -2,7 +2,7 @@ import { randomInt, timingSafeEqual, createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Storage, token, hash, deadline } from './storage.ts';
 import type { Receiver, StoredFile } from './storage.ts';
-import { validWriteName } from './folder-sync.ts';
+import { validWriteName, validFolderName } from './folder-sync.ts';
 import type { FolderWorkspace } from './folder-sync.ts';
 import { validFileName, fileMime, canPreview, maxBytes, maxFileLabel, fileCountLimit, workspaceBytesLimit } from './file-types.ts';
 import { platform, arch, totalmem, freemem, cpus, uptime } from 'node:os';
@@ -14,17 +14,18 @@ import { PcCopies, CopyError } from './pc-copies.ts';
 import { remoteSessionScope, remotePeer, remoteIdleMinutes, remoteLifetimeMinutes } from './network-policy.ts';
 import type { ConnectionProfile,RemotePolicy } from './network-policy.ts';
 import { RelayBridgeError } from './relay-bridge.ts';
+import { FolderShares, FolderShareError } from './folder-shares.ts';
 import type { RelayBridge } from './relay-bridge.ts';
 
 export class RequestInputError extends Error {
   readonly status:number;
   constructor(message:string,status=400){super(message);this.status=status;}
 }
-async function readJson(req: IncomingMessage) {
+async function readJson(req: IncomingMessage, limit = 65536) {
   const declared=req.headers['content-length'];
-  if(declared!==undefined&&Number(declared)>65536)throw new RequestInputError('Request too large.',413);
+  if(declared!==undefined&&Number(declared)>limit)throw new RequestInputError('Request too large.',413);
   const chunks: Buffer[] = []; let total = 0;
-  for await (const chunk of req) { total += chunk.length; if (total > 65536) throw new RequestInputError('Request too large.',413); chunks.push(chunk); }
+  for await (const chunk of req) { total += chunk.length; if (total > limit) throw new RequestInputError('Request too large.',413); chunks.push(chunk); }
   let body;
   try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new RequestInputError('Invalid JSON request.');}
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new RequestInputError('Invalid request.');
@@ -146,6 +147,15 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
     for (const [id, share] of liveShares) if (share.expires <= Date.now() || db.owner(share.credential, scope, approvalRequired,undefined,false) !== 'shared' || db.sessionRole(hash(share.credential),scope)!=='owner') liveShares.delete(id);
     for (const [id, ticket] of downloadTickets) if (ticket.expires <= Date.now() || db.owner(ticket.credential,scope,approvalRequired,undefined,false)!=='shared' || (ticket.parentShare&&!liveShares.has(ticket.parentShare))) downloadTickets.delete(id);
   };
+  const folderShares = new FolderShares({ db, folderSync, scope,
+    ownerSession: credential => db.owner(credential, scope, approvalRequired, undefined, false) === 'shared' && db.sessionRole(hash(credential), scope) === 'owner',
+    otherLinks: () => { pruneTickets(); return liveShares.size + Number(db.db.prepare('SELECT count(*) AS count FROM grants').get()!.count); },
+    download: () => {
+      if (activeDownloads >= 4) return null;
+      activeDownloads++;
+      return () => { activeDownloads--; };
+    },
+  });
   const upload = async (req: IncomingMessage, url: URL, folder: string) => {
     if (activeUploads >= 4) throw new RequestInputError('Too many concurrent uploads. Try again shortly.',429);
     activeUploads++;
@@ -454,6 +464,10 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
       }
       return fail(404, 'This request supports uploads only.');
     }
+    if (section === 'folder-guest' && method === 'GET' && id) {
+      return folderShares.guest(req, res, url, id, action, (status, data) => sendJson(res, status, data),
+        fileId => bufferedFile(fileId, false));
+    }
     if (section === 'guest' && method === 'GET') {
       pruneTickets();
       const live = liveShares.get(id ?? '');
@@ -565,6 +579,54 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
       }
       return fail(404,'Copy request unavailable.');
     }
+    if (section === 'folder-shares') {
+      try {
+        if (method === 'POST' && !id) {
+          const body = await readJson(req, 1024 * 1024);
+          if (authenticatedOwner(false) !== owner) return fail(401, 'Session disconnected.');
+          if (body.source === 'live') {
+            if (owner !== 'shared' || typeof body.folderId !== 'string') return fail(404, 'PC folder unavailable.');
+            const result = await folderShares.createLive(credential, body.folderId);
+            db.audit(baseScope, 'transfer', 'Created a PC folder link.');
+            return sendJson(res, 201, result);
+          }
+          return sendJson(res, 201, folderShares.begin(owner, binding, body));
+        }
+        if (method === 'PUT' && id && action === 'file') {
+          const raw = url.searchParams.get('index') ?? '';
+          if (!/^\d{1,5}$/.test(raw)) return fail(400, 'Invalid file.');
+          const item = folderShares.item(owner, binding, id, Number(raw));
+          const named = new URL(url);
+          named.searchParams.set('name', item.path.split('/').at(-1)!);
+          const file = await upload(req, named, 'Shared folder');
+          if (authenticatedOwner(false) !== owner) return fail(401, 'Session disconnected.');
+          return sendJson(res, 200, folderShares.store(owner, binding, id, Number(raw), file));
+        }
+        if (method === 'POST' && id && action === 'finish') {
+          const body = await readJson(req);
+          if (authenticatedOwner(false) !== owner) return fail(401, 'Session disconnected.');
+          const result = folderShares.finish(owner, binding, id, body.omit);
+          if (owner === 'shared') db.audit(baseScope, 'transfer', 'Created a folder link with ' + result.files + ' file(s).');
+          return sendJson(res, 201, result);
+        }
+        return fail(404, 'Folder sharing request unavailable.');
+      } catch (error) {
+        if (error instanceof FolderShareError) return fail(error.status, error.message);
+        throw error;
+      }
+    }
+    if(section==='pc-folder-copies' && owner==='shared' && pcCopies && method==='POST' && !id) {
+      const body=await readJson(req);
+      if(!administrator())return fail(401,'Session disconnected.');
+      if(typeof body.folderId!=='string'||typeof body.target!=='string'||typeof body.name!=='string'||
+         typeof body.requestId!=='string'||!validFolderName(body.name)||!/^[a-f0-9]{32}$/.test(body.requestId))
+        return fail(400,'Choose a PC folder, a writable destination and a valid new folder name.');
+      try{
+        const job=pcCopies.startFolder(body.folderId,body.target,body.name,binding,body.requestId,administrator);
+        db.audit(baseScope,'storage','Requested a PC folder copy.');
+        return sendJson(res,202,job);
+      }catch(error){if(error instanceof CopyError)return fail(error.status,error.message);throw error}
+    }
     if(section==='connection'&&owner==='shared'&&method==='GET'&&!id&&connection){
       return sendJson(res,200,{...connection,serverTime:Date.now(),...(remotePolicy?{peer:currentPeer,remoteIdleMinutes,remoteLifetimeMinutes}: {})});
     }
@@ -636,12 +698,13 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
       const result=db.secureWorkspace(owner,binding);
       const liveCount=liveShares.size;
       downloadTickets.clear();liveShares.clear();
+      const folderCount=folderShares.revokeAll(owner);
       vault?.prune(value=>db.sessionRole(value,scope)==='owner');
       db.audit(baseScope,'security','Secured workspace: disconnected other devices and closed active shares and Drops.');
       const relayRevocation=relay?await relay.secureWorkspace():'not-configured';
       if(relayRevocation==='closed')db.audit(baseScope,'security','Closed temporary relay capabilities during workspace recovery.');
       if(relayRevocation==='unconfirmed')db.audit(baseScope,'security','Relay revocation could not be confirmed; new relay sharing paused.');
-      return sendJson(res,200,{...result,shares:result.shares+liveCount,relayRevocation});
+      return sendJson(res,200,{...result,shares:result.shares+liveCount+folderCount,relayRevocation});
     }
     if (section === 'devices' && owner === 'shared' && !action) {
       if (method === 'GET' && !id) return sendJson(res, 200, db.devices(owner, scope, credential, approvalRequired));
@@ -661,7 +724,7 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
         const file = folderSync?.liveInfo(share.fileId);
         return file ? [{ token, expires: share.expires, file, live: true }] : [];
       }) : [];
-      return sendJson(res, 200, [...live, ...rows.map(row => ({ token: row.token, expires: row.expires, file: db.fileInfo(row.fileId as string) }))]);
+      return sendJson(res, 200, [...folderShares.list(owner), ...live, ...rows.map(row => ({ token: row.token, expires: row.expires, file: db.fileInfo(row.fileId as string) }))]);
     }
     if (section === 'storage' && owner === 'shared') {
       if (method === 'GET' && !id) return sendJson(res, 200, db.cacheSummary());
@@ -788,7 +851,8 @@ export function createTransferApi(db: Storage, workspaceKey: string | undefined,
     if (section === 'share' && method === 'DELETE' && id && !action) {
       const revoked = db.db.prepare('DELETE FROM grants WHERE id = ? AND owner = ? AND scope = ?').run(id, owner, scope);
       const liveRevoked = owner === 'shared' && liveShares.delete(id);
-      if ((revoked.changes || liveRevoked) && owner === 'shared') db.audit(baseScope, 'transfer', 'Revoked a guest share.');
+      const folderRevoked = folderShares.revoke(owner, id);
+      if ((revoked.changes || liveRevoked || folderRevoked) && owner === 'shared') db.audit(baseScope, 'transfer', 'Revoked a guest share.');
       return sendJson(res, 200, {});
     }
     const fileId = url.searchParams.get('file') ?? id ?? '';

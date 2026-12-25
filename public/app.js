@@ -1,5 +1,6 @@
 import { remoteSessionAction, reconnectDelay } from './session-policy.js';
 import {receiverPairUrl,receiverCodeFromUrl,qrSvg} from './qr-pairing.js';
+import {isFolderShare,renderFolderGuest,installFolderDrop} from './folder-drop.js';
 const samples = [
   { id: 'wing', name: 'Wing Layout.pdf', folder: 'RC Plane', mime: 'application/pdf', url: '/samples/wing.pdf' },
   { id: 'checklist', name: 'Workshop Checklist.pdf', folder: 'Workshop', mime: 'application/pdf', url: '/samples/checklist.pdf' },
@@ -732,7 +733,7 @@ function renderOwner() {
       <div class="drop-mode-bar" aria-label="Transfer mode"><span aria-current="page">${icon('drop')} Send</span>
       <a href="${receiverPath}">${icon('inbox')} Receive</a><button data-drop-returns>Returns</button></div>
       <div class="drop-intro"><div class="drop-intro-symbol">${icon('drop')}</div><div><h2>Send to another device</h2><p>Send workspace copies with a recipient code or guest link. No app or account needed.</p></div></div>
-      <div class="drop-utilities"><button class="secondary" data-receive-address>${icon('link')} Receiver address</button><button class="secondary" data-request-drop>${icon('inbox')} Request a Drop</button><button class="secondary" data-transfer-center>Shares &amp; history</button></div>
+      <div class="drop-utilities"><button class="secondary" data-send-folder>${icon('files')} Send a folder</button><button class="secondary" data-receive-address>${icon('link')} Receiver address</button><button class="secondary" data-request-drop>${icon('inbox')} Request a Drop</button><button class="secondary" data-transfer-center>Shares &amp; history</button></div>
       ${scannedRecipient?'<p class="pairing-ready" role="status">Receiver QR scanned. Choose your files, review the code, then send.</p>':''}
       <section class="drop-picker" aria-label="Choose workspace files">${search(true)}</section><p class="drop-copy-note">${icon('check')} Copies only. Original PC files stay unchanged.</p></section>`,
     'My PC': pcDashboard(),
@@ -1282,7 +1283,7 @@ async function liveBrowser() {
   liveSearch.offset = result.offset;
   currentLiveFiles = result.files;
   const folders = state.sync.folders ?? [];
-  openDialog(`<h2>Live PC files</h2><p>Browse approved folders without caching every file. Open files from approved PC folders, send copies to other devices, or download directly. A Drop prepares the selected copy on the PC, not on your phone.</p>${state.role !== "viewer" && state.sync.targets?.length ? '<button class="secondary" data-pc-copies>PC copy jobs</button>' : ''}
+  openDialog(`<h2>Live PC files</h2><p>Browse approved folders without caching every file. Open files from approved PC folders, send copies to other devices, or download directly. A Drop prepares the selected copy on the PC, not on your phone.</p>${state.role !== "viewer" && state.sync.targets?.length ? '<button class="secondary" data-pc-copies>PC copy jobs</button>' : ''}${state.role !== "viewer" ? ' <button class="secondary" data-send-folder>Send or copy a folder</button>' : ''}
     <form id="live-search"><label for="live-query">Search</label><input id="live-query" name="q" value="${escape(liveSearch.q)}" placeholder="Search filenames">
     <label for="live-folder">Folder</label><select id="live-folder" name="folder"><option value="">All folders</option>${folders.filter(folder => folder.state !== 'paused').map(folder => '<option value="' + escape(folder.id) + '"' + (folder.id === liveSearch.folder ? ' selected' : '') + '>' + escape(folder.folder) + '</option>').join('')}</select>
     <label for="live-category">File type</label><select id="live-category" name="category">${[['all','All types'],['documents','Documents'],['images','Images'],['media','Audio & video'],['archives','Archives']].map(([key,label])=>'<option value="'+key+'"'+(liveSearch.category===key?' selected':'')+'>'+label+'</option>').join('')}</select>
@@ -1482,6 +1483,7 @@ async function renderRequest() {
 }
 async function renderGuest() {
   app.className = 'guest';
+  if (isFolderShare(guestId)) return renderFolderGuest(app, guestId);
   try {
     guestFile = await api('guest/' + encodeURIComponent(guestId ?? ''));
     app.innerHTML = '<header class="workspace-head recipient-heading"><div><p class="page-kicker">PocketPC / Guest delivery</p><h1>Shared file</h1><p>Open or download the selected copy. No account needed.</p></div></header><section class="receive-panel recipient-panel">' +
@@ -1973,6 +1975,7 @@ async function poll(force=false) {
 }
 
 async function start() {
+  if (path === '/') installFolderDrop({ api, openDialog, dialog, getState: () => state, showPcCopies });
   const menu=document.querySelector('.shell-menu');
   menu?.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&menu.open){event.preventDefault();menu.open=false;menu.querySelector('summary')?.focus();}

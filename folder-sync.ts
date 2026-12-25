@@ -346,6 +346,21 @@ export class FolderSync {
     }
   }
 
+  async entries() {
+    const root = await this.verifyRoot();
+    const list = await readdir(root, { withFileTypes: true });
+    await this.verifyRoot();
+    return list;
+  }
+
+  // A new directory created by PocketPC, ready to receive published copies.
+  async openNewChild(name: string, expectedIdentity: string, stillAuthorized: () => boolean) {
+    await this.createChild(name, expectedIdentity, stillAuthorized);
+    const child = new FolderSync(this.db, join(this.root!, name), true, this, this.status.folder + ' / ' + name);
+    await child.verifyRoot();
+    return { folder: child, identity: child.rootIdentity! };
+  }
+
   async createChild(name: string, expectedIdentity: string, stillAuthorized: () => boolean) {
     if (!validFolderName(name) || !this.status.writeback || this.blocked()) throw new Error('Folder is not writable or name is invalid.');
     const root = await this.verifyRoot();
@@ -666,6 +681,82 @@ export class FolderWorkspace {
     void this.scan();
     return result;
   }
+  // Everything PocketPC may read under one approved folder, with what it leaves out.
+  async folderSnapshot(id: string) {
+    await this.scan();
+    const top = this.all().find(folder => folder.id === id);
+    if (!this.liveBrowse || !top || top.blocked() || top.status.state !== 'online') throw new Error('PC folder is unavailable or paused.');
+    const files: { path: string; size: number; liveId: string; name: string; parent: string; source: FolderSync }[] = [];
+    const directories: string[] = [], omitted: { path: string; reason: string }[] = [];
+    const queue = [{ folder: top, prefix: '' }];
+    for (let i = 0; i < queue.length; i++) {
+      const { folder, prefix } = queue[i];
+      if (folder.catalogLimited) throw new Error('This folder has more files than PocketPC indexes. Choose a smaller folder.');
+      const listed = new Map(folder.liveFiles().map(file => [file.name, file]));
+      for (const entry of (await folder.entries()).sort((a, b) => a.name.localeCompare(b.name))) {
+        const path = prefix + entry.name;
+        const omit = (reason: string) => omitted.push({ path, reason });
+        if (entry.isSymbolicLink()) omit('Link or junction');
+        else if (entry.isDirectory()) {
+          const directory = join(folder.directory, entry.name);
+          const child = this.all().find(item => pathEqual(item.directory, directory));
+          if (excludedDirectory(entry.name)) omit('Hidden or system folder');
+          else if (!this.recursive) omit('Nested folders are not enabled');
+          else if (!child) omit('Not indexed: beyond the folder discovery limit or newly added');
+          else if (child.blocked()) omit('Paused folder');
+          else if (child.status.state !== 'online') omit('Folder unavailable');
+          else { directories.push(path); queue.push({ folder: child, prefix: path + '/' }); }
+        } else {
+          const file = listed.get(entry.name);
+          if (!file) { omit('Unsupported type, linked, over 4 GiB or not indexed'); continue; }
+          try { await (await folder.openLive(file.id)).handle.close(); }
+          catch { omit('Unreadable, or content does not match its type'); continue; }
+          files.push({ path, size: file.size, liveId: file.id, name: file.name, parent: prefix.slice(0, -1), source: folder });
+        }
+      }
+    }
+    if (top.blocked()) throw new Error('PC folder is unavailable or paused.');
+    return { name: basename(top.directory) || 'PC folder', directory: top.directory, files, directories, omitted };
+  }
+
+  // Creates a new folder and publishes every file into it with the single-file
+  // safe copy. Nothing existing is opened for writing.
+  async copyFolder(folderId: string, targetId: string, name: string, stillAuthorized: () => boolean,
+    progress: (bytes: number, phase: string, size: number) => void) {
+    const target = this.writeTarget(targetId);
+    const destination = target && this.all().find(folder => folder.id === target.source);
+    if (!target || !destination) throw new Error('Source or writable destination is unavailable.');
+    if (!this.recursive) throw new Error('Enable nested folders first.');
+    if (!validFolderName(name)) throw new Error('Invalid destination or filename.');
+    const snapshot = await this.folderSnapshot(folderId);
+    if (pathEqual(destination.directory, snapshot.directory) || within(snapshot.directory, destination.directory))
+      throw new Error('Choose a destination outside the folder being copied.');
+    const size = snapshot.files.reduce((n, file) => n + file.size, 0);
+    let copied = 0, done = 0, created = false;
+    progress(0, 'preparing', size);
+    try {
+      const nodes = new Map([['', await destination.openNewChild(name, target.identity, stillAuthorized)]]);
+      created = true;
+      // Parents precede children because the snapshot was walked breadth first.
+      for (const path of snapshot.directories) {
+        const cut = path.lastIndexOf('/');
+        const parent = nodes.get(cut < 0 ? '' : path.slice(0, cut))!;
+        nodes.set(path, await parent.folder.openNewChild(path.slice(cut + 1), parent.identity, stillAuthorized));
+      }
+      for (const file of snapshot.files) {
+        const node = nodes.get(file.parent)!;
+        await node.folder.copyOpened(file.source, file.liveId, file.name, node.identity, stillAuthorized,
+          (bytes, phase) => progress(copied + bytes, phase, size));
+        copied += file.size;
+        done++;
+      }
+    } catch (error) {
+      if (created) Object.assign(error as Error, { incomplete: { done, total: snapshot.files.length } });
+      throw error;
+    } finally { if (created) void this.scan(); }
+    return { files: done, size, omitted: snapshot.omitted.length };
+  }
+
   async diskCapacity() {
     const results=await Promise.all(this.roots.map(root=>root.diskCapacity()));
     return results.filter(Boolean);

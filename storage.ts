@@ -78,6 +78,16 @@ export class Storage {
         fileId TEXT NOT NULL REFERENCES files(id), position INTEGER NOT NULL,
         PRIMARY KEY(receiverId, fileId)
       );
+      CREATE TABLE IF NOT EXISTS folder_shares (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, scope TEXT NOT NULL, binding TEXT NOT NULL,
+        name TEXT NOT NULL, directories TEXT NOT NULL, omitted INTEGER NOT NULL, ready INTEGER NOT NULL, expires INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS folder_share_files (
+        shareId TEXT NOT NULL REFERENCES folder_shares(id) ON DELETE CASCADE, position INTEGER NOT NULL,
+        path TEXT NOT NULL, size INTEGER NOT NULL, fileId TEXT REFERENCES files(id), sha256 TEXT,
+        PRIMARY KEY(shareId, position)
+      );
+      CREATE INDEX IF NOT EXISTS folder_share_files_by_file ON folder_share_files(fileId);
       CREATE TABLE IF NOT EXISTS sync_entries (
         source TEXT NOT NULL, relative_path TEXT NOT NULL,
         fileId TEXT NOT NULL UNIQUE REFERENCES files(id), digest TEXT NOT NULL,
@@ -180,6 +190,7 @@ export class Storage {
       this.db.prepare('DELETE FROM receivers WHERE expires <= ? AND approved = 1 AND returnedAt <= ?').run(now, now - 7 * 24 * 60 * 60_000);
       this.db.prepare("DELETE FROM write_jobs WHERE state = 'saved' AND savedAt <= ?").run(now - 7 * 24 * 60 * 60_000);
       this.db.prepare('DELETE FROM resumable_uploads WHERE expires <= ?').run(now);
+      this.db.prepare('DELETE FROM folder_shares WHERE expires <= ?').run(now);
       // A direct workspace upload can outlive an offline phone's acknowledgment.
       // Keep its receipt while the added copy remains owned by this workspace;
       // receipts for temporary/PC writeback copies still age out normally.
@@ -190,6 +201,7 @@ export class Storage {
         AND NOT EXISTS (SELECT 1 FROM receivers WHERE returnId = files.id OR fileId = files.id)
         AND NOT EXISTS (SELECT 1 FROM receiver_items WHERE fileId = files.id)
         AND NOT EXISTS (SELECT 1 FROM grants WHERE fileId = files.id)
+        AND NOT EXISTS (SELECT 1 FROM folder_share_files WHERE fileId = files.id)
         AND NOT EXISTS (SELECT 1 FROM write_jobs WHERE fileId = files.id)
         AND NOT EXISTS (SELECT 1 FROM upload_receipts WHERE fileId = files.id)`);
     });
@@ -270,12 +282,14 @@ export class Storage {
         // Retired policy credentials must not become usable if an old peer list is restored.
         this.db.prepare("DELETE FROM sessions WHERE workspace='shared' AND (mode_key<>? OR peer IS NULL)").run(scope);
         this.db.prepare("DELETE FROM grants WHERE owner='shared' AND scope<>?").run(scope);
+        this.db.prepare("DELETE FROM folder_shares WHERE owner='shared' AND scope<>?").run(scope);
         this.db.prepare("UPDATE receivers SET closed=1 WHERE owner='shared' AND scope<>? AND closed=0").run(scope);
         this.db.prepare("INSERT INTO sync_preferences VALUES ('active-remote-scope',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(scope);
       }else{
         this.db.prepare('DELETE FROM sessions WHERE peer IS NOT NULL').run();
         if(previous){
           this.db.prepare("DELETE FROM grants WHERE owner='shared' AND scope=?").run(previous);
+          this.db.prepare("DELETE FROM folder_shares WHERE owner='shared' AND scope=?").run(previous);
           this.db.prepare("UPDATE receivers SET closed=1 WHERE owner='shared' AND scope=? AND closed=0").run(previous);
           this.db.prepare("DELETE FROM sync_preferences WHERE key='active-remote-scope'").run();
         }
@@ -368,9 +382,17 @@ export class Storage {
       ...(syncState ? { syncState } : {}), ...(favorites.has(source ? 'path:' + source + ':' + relative_path : 'file:' + file.id) ? { favorite: true } : {}) }));
   }
 
+  // Files staged for a folder link use the same quota as workspace files.
+  usage(owner: string, replacingId = '') {
+    const row = this.db.prepare(`SELECT count(*) AS count, coalesce(sum(length(bytes)), 0) AS bytes FROM files WHERE (workspace = ?
+      OR id IN (SELECT fileId FROM folder_share_files JOIN folder_shares ON folder_shares.id = shareId WHERE owner = ? AND fileId IS NOT NULL)) AND id <> ?`)
+      .get(owner, owner, replacingId)!;
+    return { files: Number(row.count), bytes: Number(row.bytes) };
+  }
+
   hasSpace(owner: string, size: number, replacingId = '') {
-    const usage = this.db.prepare('SELECT count(*) AS count, coalesce(sum(length(bytes)), 0) AS bytes FROM files WHERE workspace = ? AND id <> ?').get(owner, replacingId)!;
-    return Number(usage.count) < fileCountLimit && Number(usage.bytes) + size <= workspaceBytesLimit;
+    const usage = this.usage(owner, replacingId);
+    return usage.files < fileCountLimit && usage.bytes + size <= workspaceBytesLimit;
   }
 
   insertFile(id: string, workspace: string | null, file: StoredFile) {

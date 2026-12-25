@@ -18,7 +18,7 @@ const maxPeers=128, idleMs=5*60_000;
 export function pcCategory(path:string,method:string):Category{
   const [, , section,id,action,extra]=path.split('/');
   if(section==='receivers'&&method==='POST'&&!id)return 'receiver';
-  if(section==='receivers'||section==='guest'||section==='live-download'||(section==='requests'&&id))return 'guest';
+  if(section==='receivers'||section==='guest'||section==='folder-guest'||section==='live-download'||(section==='requests'&&id))return 'guest';
   if(extra===undefined&&(
     (section==='devices'&&id==='secure-workspace'&&!action&&method==='POST')||
     (method==='DELETE'&&((section==='owner'&&!id)||(section==='devices'&&id&&!action)||
