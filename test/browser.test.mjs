@@ -96,7 +96,7 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     cloudHost.server.listen(cloudPort,'127.0.0.1');await once(cloudHost.server,'listening');
     const fixturePin=createHash('sha256').update(new X509Certificate(relayTls.cert).publicKey.export({format:'der',type:'spki'})).digest('base64');
     chrome = spawn(browser, ['--headless=new', '--no-first-run', '--no-default-browser-check','--ignore-certificate-errors-spki-list='+fixturePin,
-      '--disable-background-networking', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      '--disable-background-networking', '--blink-settings=preferredColorScheme=1', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let browserLog = '';
     chrome.stderr.on('data', chunk => { browserLog = (browserLog + chunk.toString()).slice(-3000); });
     chrome.on('error', error => errors.push(error.message));
@@ -156,26 +156,34 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await click('[data-shell-search]');
     assert.equal(await evaluate('document.querySelector(".dock [aria-current=page]").dataset.page'),'Files');
     assert.equal(await evaluate('document.activeElement.id'),'search');
-    await click('[data-shell-settings]');
-    await until(()=>evaluate('document.querySelector(".dock [aria-current=page]").dataset.page==="My PC"'),'shell opens PC settings');
+    assert.equal(await exists('[data-shell-settings]'),false,'My PC is reached once, from the navigation');
+    await click('.dock [data-page="My PC"]');
+    await until(()=>evaluate('document.querySelector(".dock [aria-current=page]").dataset.page==="My PC"'),'navigation opens PC settings');
+    assert.equal(await exists('.pc-settings-rows a[href="/offline-files"]'),true);
+    assert.equal(await exists('.pc-settings-rows a[href="/offline"]'),true);
     assert.equal(await evaluate('document.querySelector(".project-credit-inline").textContent.includes("Originally developed by danuiipro")'),true,'owner attribution');
     assert.equal(await evaluate('document.querySelector(".project-credit-inline + a").rel.includes("noreferrer")'),true,'source link does not disclose workspace referrer');
     await click('.dock [data-page="Home"]');
-    assert.equal(await evaluate('document.querySelector(".desktop-heading h1").textContent'),'Home PC.');
-    assert.equal(await exists('.desk.free [data-item="w:drop"] [data-page="Drop"]'),true,'canvas with a Drop tile');
+    assert.equal(await evaluate('document.querySelector(".desktop-heading h1").textContent'),'Home PC');
+    assert.equal(await evaluate('document.querySelectorAll("[data-page=Drop],[data-page=\\"My PC\\"]").length'),2,'Drop and My PC appear only in the navigation');
+    assert.equal(await evaluate('[...document.querySelectorAll(".desk-item")].every(item=>/^[fp]:/.test(item.dataset.item))'),true,'only folders and files on the desktop');
+    assert.equal(await exists('.desktop-recent'),false,'recent files are off by default');
+    assert.equal(await evaluate('document.querySelector("#sync-summary").classList.contains("desktop-sync")'),true,'quiet status line');
+    await click('[data-desk-recent]');
+    assert.equal(await evaluate('document.querySelector("[data-desk-recent]").getAttribute("aria-pressed")'),'true');
     assert.equal(await evaluate('[...document.querySelectorAll(".desk-item")].every(item=>item.querySelector(".desk-grip"))'),true,'every canvas item has a keyboard handle');
-    assert.equal(await exists('#desktop-continue-body [data-live-files]'),true,'empty continue state leads to PC files');
+    assert.equal(await exists('.desktop-recent [data-live-files]'),true,'empty recent list leads to PC files');
+    assert.equal(await exists('.desktop-recent [data-recent-pc]'),true);
     assert.equal(await evaluate('document.querySelector(".desktop-recent .file-list").textContent.includes("not copied here automatically")'),true);
     assert.equal(await exists('[data-project="PC / PC-files"]'),true,'actual approved root');
-    assert.equal(await exists('.desktop-offline a[href="/offline-files"]'),true);
-    assert.equal(await exists('.desktop-offline a[href="/offline"]'),true);
     for(const width of [320,390,1200]){
       await call('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:width<600});
       await delay(260); // let the actual shell transition finish before inspecting and capturing
       assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true,'shell overflow at '+width);
       assert.equal(await evaluate('Array.from(document.querySelectorAll(".dock button,.workspace-tools button:not([hidden])")).every(b=>{const r=b.getBoundingClientRect();return r.width>=44&&r.height>=44})'),true,'shell touch targets at '+width);
       assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).position'),'fixed','floating dock');
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.dock [data-page=Files]')).color"),'rgb(52, 70, 92)');
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.dock [data-page=Files]')).color"),'rgb(92, 92, 99)');
+      if(width>=760)assert.equal(await evaluate('document.querySelector(".dock").getBoundingClientRect().bottom<=document.querySelector(".topbar").getBoundingClientRect().bottom+1'),true,'wide navigation sits in the top bar and covers no content');
       if(process.env.PP_TEST_SCREENSHOTS&&width!==320){
         const shot=await call('Page.captureScreenshot',{format:'png'});
         await writeFile(join(process.env.PP_TEST_SCREENSHOTS,'stage29-2-empty-'+width+'.png'),Buffer.from(shot.data,'base64'));
@@ -371,10 +379,10 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await click('.desktop-recent [data-preview="'+homeFile+'"]');
     await until(()=>evaluate('document.querySelector(".text-document")?.textContent==="Original synced content"'),'Home opens real file');
     await click('[data-close-reader]');
-    assert.equal(await evaluate('document.querySelector("#desktop-continue-body .resume-file").dataset.preview'),homeFile);
-    assert.equal(await evaluate('document.querySelector("#desktop-continue-body .desktop-file-kicker").textContent.includes("Last opened")'),true);
-    await click('#desktop-continue-body .resume-file');
-    await until(()=>evaluate('document.querySelector(".text-document")?.textContent==="Original synced content"'),'Continue opens exact last file');
+    assert.equal(await evaluate('document.querySelector("#desktop-recent-list [data-preview]").dataset.preview'),homeFile,'the last opened file leads');
+    assert.equal(await evaluate('document.querySelector("#desktop-recent-list .file-row").textContent.includes("Last opened")'),true);
+    await click('#desktop-recent-list [data-preview]');
+    await until(()=>evaluate('document.querySelector(".text-document")?.textContent==="Original synced content"'),'recent list reopens the exact last file');
     await click('[data-close-reader]');
     const pcRoot=folder;
     // Spatial desktop: a visual arrangement kept on this device only.
@@ -385,7 +393,7 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
       const dragBy=async(selector,dx,dy)=>{const [x,y]=await centre(selector);await mouse('mousePressed',x,y);
         for(const part of [.4,1])await mouse('mouseMoved',x+dx*part,y+dy*part);await mouse('mouseReleased',x+dx,y+dy);await delay(450);};
       const key=async name=>{for(const type of ['rawKeyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:name,code:name,windowsVirtualKeyCode:{ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Tab:9,Escape:27}[name]});};
-      const reload=async()=>{await evaluate('window.fixtureOld=true');await call('Page.reload');await until(()=>evaluate('!window.fixtureOld&&Boolean(document.querySelector(".desk[data-ready] [data-preview]"))'),'desktop reloaded');
+      const reload=async()=>{await evaluate('window.fixtureOld=true');await call('Page.reload');await until(()=>evaluate('!window.fixtureOld&&Boolean(document.querySelector(".desk[data-ready] .desk-item"))'),'desktop reloaded');
         await evaluate('window.fixtureFetch=window.fetch');await delay(300);};
       const desk=()=>evaluate('localStorage.getItem("pocketpc.desk")??""');
       const folder='.desk-item[data-item^="f:"]';
@@ -479,12 +487,23 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
       await delay(300);
       assert.equal(await exists(folder),true,'taken out item returns to the desktop');
       assert.deepEqual(await at(folder),home,'at its free position');
+      // Dragging also works in and out of a board.
+      const boardCentre=()=>evaluate('(()=>{const r=document.querySelector(".desk-board").getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()');
+      const source=await centre(folder+' .desk-open'),target=await boardCentre();
+      await dragBy(folder+' .desk-open',target[0]-source[0],target[1]-source[1]);
+      await until(()=>exists('.desk-board .group-item'),'folder dragged back into board');
+      const grabbed=await centre('.group-item .desk-open');
+      const bottom=await evaluate('document.querySelector(".desk-board").getBoundingClientRect().bottom');
+      await dragBy('.group-item .desk-open',0,bottom-grabbed[1]+60);
+      assert.equal(await exists('.desk-board .group-item'),false,'dragged out of the board');
+      assert.equal(await exists(folder),true,'back on the desktop');
+      assert.equal((await desk()).includes('PC-files'),false);
       await click('.board-title');
       await click('#dialog [data-board-delete]');
       assert.equal(await exists('.desk-board'),false);
 
       // File shortcuts are pointers only; Escape closes a window back to the desktop.
-      await click('.desk-recent [data-file-actions]');
+      await click('.desktop-recent [data-file-actions]');
       await click('[data-pin-file]');
       await click('.dock [data-page="Files"]');
       await evaluate('document.querySelector(".window-close").focus()');
@@ -512,6 +531,8 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
 
       await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
       assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).backdropFilter'),'none','opaque surfaces on request');
+      await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
+      assert.equal(await evaluate('getComputedStyle(document.body).backgroundColor'),'rgb(22, 22, 23)','dark mode');
       await call('Emulation.setEmulatedMedia',{features:[]});
       assert.equal((await fsp.readdir(pcRoot,{recursive:true})).sort().join(),diskBefore,'arranging never changes PC files');
       await evaluate('localStorage.removeItem("pocketpc.desk")');
@@ -785,12 +806,17 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await call('DOM.setFileInputFiles', { nodeId: returnNode.nodeId, files: [join(uploads, 'teacher-return.txt')] });
     await until(() => evaluate('document.body.innerText.includes("Awaiting approval")'), 'return submitted');
     await call('Page.navigate', { url: origin });
-    await until(() => exists('[data-approve]'), 'inbox return');
+    await until(() => exists('#desktop-notes [data-drop-returns]'), 'inbox return');
+    assert.equal(await evaluate('document.querySelector("#desktop-notes [data-drop-returns]").textContent'),'1 return to review');
+    await click('#desktop-notes [data-drop-returns]');
+    await until(() => exists('#dialog [data-approve]'), 'returns list from the desktop');
     await click('[data-approve]');
     await click('[data-review]');
     await until(() => evaluate('document.querySelector(".text-document")?.textContent === "corrected by teacher"'), 'owner return preview');
     await click('[data-close-reader]');
-    await click('[data-approve]');
+    await click('#desktop-notes [data-drop-returns]');
+    await until(() => exists('#dialog [data-approve]'), 'returns list again');
+    await click('#dialog [data-approve]');
     await click('[data-save][data-pc]');
     await until(() => evaluate('!document.querySelector("#dialog").open'), 'return approved');
     await scanner.scan();
@@ -842,12 +868,15 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await until(()=>evaluate('document.body.innerText.includes("File submitted")'),'requested file submitted');
     await evaluate('localStorage.setItem("pocketpc.owner",'+JSON.stringify(session)+')');
     await call('Page.navigate',{url:origin});
-    await until(()=>exists('[data-approve="'+requestId+'"]'),'request appears in owner inbox');
-    await click('[data-approve="'+requestId+'"]');
+    const openReturns=async()=>{await until(()=>exists('#desktop-notes [data-drop-returns]'),'request appears on the desktop');
+      await click('#desktop-notes [data-drop-returns]');
+      await until(()=>exists('#dialog [data-approve="'+requestId+'"]'),'request appears in owner inbox');
+      await click('#dialog [data-approve="'+requestId+'"]');};
+    await openReturns();
     await click('[data-review="'+requestId+'"]');
     await until(()=>evaluate('document.querySelector(".text-document")?.textContent === "first phone file"'),'request preview');
     await click('[data-close-reader]');
-    await click('[data-approve="'+requestId+'"]');
+    await openReturns();
     await until(()=>exists('#request-target'),'owner chooses approved PC destination');
     await evaluate('document.querySelector("#request-target").selectedIndex=1');
     await click('[data-save="'+requestId+'"][data-pc]');
@@ -1418,7 +1447,7 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await until(()=>evaluate('document.body.innerText.includes("Read-only access")'),'viewer workspace');
     assert.equal(await exists('[data-add]'),false);
     assert.equal(await exists('[data-page="Drop"]'),false);
-    assert.equal(await evaluate('document.querySelector("[data-shell-settings]").hidden'),true);
+    assert.equal(await evaluate('[...document.querySelectorAll(".dock button")].map(button=>button.dataset.page).join()'),'Files','viewer navigation has no device management');
     assert.equal(await exists('[data-vault]'),false);
     const viewerToken = await evaluate('localStorage.getItem("pocketpc.owner")');
     const viewerReq=(url,method='GET')=>fetch(origin+'/api/'+url,{method,headers:{Authorization:'Bearer '+viewerToken}});
