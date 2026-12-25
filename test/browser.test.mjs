@@ -217,7 +217,7 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     // keyboard focus through a background re-render and carries the filter over.
     await click('.dock [data-page="Files"]');
     assert.equal(await exists('#file-list #empty-live-files'),true,'empty Files view offers PC files');
-    assert.equal(await evaluate('document.querySelector(".library-location-card small").textContent'),'Open live from PC');
+    assert.equal(await evaluate('document.querySelector(".library-location-card small").textContent'),'On PC');
     await click('[data-file-category="images"]');
     await evaluate('document.querySelector("#empty-live-files").focus();window.fixtureEmptyButton=document.activeElement');
     const focusDb=new DatabaseSync(process.env.POCKETPC_DB);
@@ -381,6 +381,7 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
     await click('[data-close-reader]');
     assert.equal(await evaluate('document.querySelector("#desktop-recent-list [data-preview]").dataset.preview'),homeFile,'the last opened file leads');
     assert.equal(await evaluate('document.querySelector("#desktop-recent-list .file-row").textContent.includes("Last opened")'),true);
+    await until(()=>evaluate('!document.querySelector("#document-viewer").open&&!document.querySelector(".text-document")'),'reader closed');
     await click('#desktop-recent-list [data-preview]');
     await until(()=>evaluate('document.querySelector(".text-document")?.textContent==="Original synced content"'),'recent list reopens the exact last file');
     await click('[data-close-reader]');

@@ -663,8 +663,8 @@ function groupOf(file) {
 }
 
 function copyCount(count) {
-  if (!count && state.sync.liveBrowse) return 'Open live from PC';
-  return count + (count === 1 ? ' copy' : ' copies') + ' in PocketPC';
+  if (!count) return state.sync.liveBrowse ? 'On PC' : 'No copies';
+  return count + (count === 1 ? ' copy' : ' copies');
 }
 
 function folderNavigation() {
@@ -682,7 +682,7 @@ function folderNavigation() {
     }).join('');
     return `<div class="folder-breadcrumb"><button class="text-btn" data-folder="">All files</button>${state.folder?'<span> / </span><strong>'+escape(state.folder)+'</strong>':''}${state.folder&&state.role==='owner'&&!rootFolders().includes(state.folder)?'<button class="text-btn pin-folder" data-pin-folder="'+escape(state.folder)+'">Add to desktop</button>':''}</div>
       ${state.folder?`<button class="library-up text-btn" data-folder="${escape(parent)}">${icon('back')} Up one level</button>`:''}
-      <div class="library-location-grid">${cards||'<p class="empty">No subfolders here.</p>'}</div>`;
+      ${cards?'<div class="library-location-grid">'+cards+'</div>':''}`;
   }
   const tab = (folder, label) => `<button class="folder-tab" data-folder="${escape(folder)}" aria-pressed="${state.folder === folder}">${icon('files')} ${escape(label)}</button>`;
   return `<div class="folder-breadcrumb"><button class="text-btn" data-folder="">All files</button>${state.folder ? '<span> / </span><strong>' + escape(state.folder) + '</strong>' : ''}</div><div class="folder-children">${state.folder ? tab(parent, 'Up one level') : ''}${children.map(folder => tab(folder, state.folder ? folder.slice(state.folder.length + 3) : folder)).join('')}</div>`;
@@ -715,11 +715,11 @@ function filesLibrary(){
     ${state.sync.liveBrowse?'<button class="secondary" data-live-files>Browse PC live</button>':''}
     ${ownerActions?'<button class="secondary" data-new-note>New note</button>':''}
     ${ownerActions&&state.sync.recursive?'<button class="secondary" data-new-folder '+(state.sync.targetReady?'':'hidden')+'>New folder</button>':''}</div>
-    <section class="library-quick" aria-labelledby="quick-heading"><div class="section-title"><h2 id="quick-heading">Folders</h2></div><div id="folder-navigation">${folderNavigation()}</div></section>
+    <section class="library-quick" aria-labelledby="quick-heading"><h2 id="quick-heading" class="sr-only">Folders</h2><div id="folder-navigation">${folderNavigation()}</div></section>
     <section class="library-results" aria-labelledby="library-heading">
-      <div class="section-title"><h2 id="library-heading">${state.folder?escape(state.folder.split(' / ').pop()):'Copies'}</h2><label class="library-sort"><span class="sr-only">Sort files</span><select id="sort">${[['name','Name'],['recent','Recently added'],['size','Largest'],['type','Type']].map(([key,label])=>`<option value="${key}" ${state.sort===key?'selected':''}>Sort: ${label}</option>`).join('')}</select></label></div>
-      <div class="library-toolbar"><div class="library-filters" aria-label="File type">${libraryCategories.map(([key,label])=>`<button data-file-category="${key}" aria-pressed="${state.category===key}">${label}</button>`).join('')}</div>
-      <div class="library-view-controls"><button class="secondary library-favorites" data-favorites aria-pressed="${state.favoriteOnly}">Favorites</button><button class="secondary library-mode" data-file-layout="list" aria-label="List view" title="List view" aria-pressed="${state.fileLayout==='list'}"><span class="library-list-icon" aria-hidden="true"></span></button><button class="secondary library-mode" data-file-layout="grid" aria-label="Grid view" title="Grid view" aria-pressed="${state.fileLayout==='grid'}"><span class="library-grid-icon" aria-hidden="true"></span></button></div></div>
+      <div class="section-title"><h2 id="library-heading">${state.folder?escape(state.folder.split(' / ').pop()):'Copies'}</h2><label class="library-sort"><span class="sr-only">Sort files</span><select id="sort">${[['name','Name'],['recent','Recently added'],['size','Largest'],['type','Type']].map(([key,label])=>`<option value="${key}" ${state.sort===key?'selected':''}>Sort: ${label}</option>`).join('')}</select></label>
+      <div class="library-view-controls"><button class="secondary library-mode" data-file-layout="list" aria-label="List view" title="List view" aria-pressed="${state.fileLayout==='list'}"><span class="library-list-icon" aria-hidden="true"></span></button><button class="secondary library-mode" data-file-layout="grid" aria-label="Grid view" title="Grid view" aria-pressed="${state.fileLayout==='grid'}"><span class="library-grid-icon" aria-hidden="true"></span></button></div></div>
+      <div class="library-toolbar"><div class="library-filters" aria-label="File type">${libraryCategories.map(([key,label])=>`<button data-file-category="${key}" aria-pressed="${state.category===key}">${label}</button>`).join('')}<button class="library-favorites" data-favorites aria-pressed="${state.favoriteOnly}">Favorites</button></div></div>
       <div class="library-result-meta"><span id="result-count" role="status" aria-live="polite">${visibleFiles().length} files</span><span>${workspaceConnected?'Copies stored in PocketPC':'Last-known metadata'}</span></div>
       <div id="live-here">${liveHere()}</div>
       <div id="file-list" class="${state.fileLayout==='grid'?'library-grid':''}">${fileRows(visibleFiles())}</div>
@@ -817,7 +817,7 @@ function desktopNotes(){
     (waiting?'<button type="button" class="text-btn desk-saves-link" data-page="My PC">'+waiting+' waiting to save</button>':'');
 }
 function desktopStatus(){
-  return '<div class="desk-status"><p id="sync-summary" class="desktop-sync" data-tone="'+desktopStatusTone()+'">'+escape((workspaceConnected?'PC connected · ':'')+syncSummary())+'</p><div id="desktop-notes">'+desktopNotes()+'</div></div>';
+  return '<div class="desk-status"><p id="sync-summary" class="desktop-sync" data-tone="'+desktopStatusTone()+'">'+escape((workspaceConnected?'PC connected · ':'')+syncSummary())+'</p><div id="desktop-notes">'+desktopNotes()+'</div><button type="button" class="desk-recent-toggle" data-desk-recent aria-pressed="'+loadDesk().recent+'">Recent</button></div>';
 }
 function desktopCanvas(){
   const desk=loadDesk();
@@ -837,8 +837,7 @@ function deskControls(){
   const desk=loadDesk();
   return modeSwitch(desk.mode,'data-desk-mode','Desktop layout')+'<button type="button" data-desk-new aria-label="New board">+ Board</button>'+
     (desk.mode==='free'?'<button type="button" data-desk-tidy>Tidy</button>'+(desk.undo?'<button type="button" data-desk-undo>Undo tidy</button>':''):
-    '<select data-desk-view aria-label="Ordered view and sorting">'+[['grid:kind','Grid by kind'],['grid:name','Grid by name'],['list:kind','List by kind'],['list:name','List by name']].map(([value,name])=>'<option value="'+value+'"'+(value===desk.view+':'+desk.sort?' selected':'')+'>'+name+'</option>').join('')+'</select>')+
-    '<button type="button" data-desk-recent aria-pressed="'+desk.recent+'">Recent</button>';
+    '<select data-desk-view aria-label="Ordered view and sorting">'+[['grid:kind','Grid by kind'],['grid:name','Grid by name'],['list:kind','List by kind'],['list:name','List by name']].map(([value,name])=>'<option value="'+value+'"'+(value===desk.view+':'+desk.sort?' selected':'')+'>'+name+'</option>').join('')+'</select>');
 }
 function desktopHeading(){
   return '<header class="workspace-head desktop-heading"><div class="page-title"><h1>Home PC</h1></div><div class="desk-tools">'+deskControls()+'</div></header>';
