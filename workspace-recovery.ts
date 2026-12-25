@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { lstat, open, copyFile, unlink, mkdir, mkdtemp, rmdir, writeFile } from 'node:fs/promises';
+import { lstat, open, copyFile, unlink, mkdir, mkdtemp, rmdir, writeFile, link } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -8,6 +8,7 @@ import { Storage, token } from './storage.ts';
 import { Vault } from './vault.ts';
 import { fileMime, maxBytes, fileCountLimit, workspaceBytesLimit } from './file-types.ts';
 import { readConfig } from './config.ts';
+import { moveWithoutReplacing } from './publish.ts';
 
 const magic=Buffer.from('PPCREC01'), headerBytes=32, metaLimit=8192, frameLimit=maxBytes+metaLimit+8192;
 const vaultLimit=100*1024*1024, archiveLimit=workspaceBytesLimit+vaultLimit+32*1024*1024;
@@ -36,6 +37,17 @@ async function publishFile(from:string,to:string){
     try{if((await handle.stat()).size!==(await regular(from)).size)throw Error('Recovery publication incomplete.');await handle.sync();}
     finally{await handle.close();}
   }catch(e){await unlink(to).catch(()=>{});throw e;}
+}
+async function publishArchive(from:string,to:string){
+  try{await link(from,to);return false;}
+  catch(error){
+    const code=(error as NodeJS.ErrnoException).code;
+    if(code==='EEXIST')throw Error('Destination already exists. Choose a new destination.');
+    if(process.platform!=='win32'||!['EPERM','EACCES','EISDIR','ENOSYS','ENOTSUP','EOPNOTSUPP','EXDEV'].includes(code??''))throw error;
+    await absent(to);
+    await moveWithoutReplacing(from,to);
+    return true;
+  }
 }
 async function exact(file:FileHandle,length:number,position:number){
   const out=Buffer.alloc(length);let n=0;
@@ -154,7 +166,9 @@ export async function createRecoveryBackup(source:string,destination:string,pass
       }
     }
     await writer.record({kind:'end',counts:c});await file.sync();await file.close();file=undefined;
-    await publishFile(temp,destination);return c;
+    const moved=await publishArchive(temp,destination);
+    if(moved)created=false;
+    return c;
   }finally{
     key.fill(0);db?.close();if(file)await file.close().catch(()=>{});
     if(created)await unlink(temp).catch(()=>{});

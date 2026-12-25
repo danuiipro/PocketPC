@@ -99,15 +99,19 @@ export class ResumableUploads {
       if(row.received!==row.size)reject(409,'Upload is incomplete.');
       const target=row.target?ctx.target(row.target):undefined;
       if(row.target&&!target)reject(409,'PC destination is unavailable; upload retained.');
-      const parts=this.db.prepare('SELECT offset,bytes FROM upload_chunks WHERE owner=? AND id=? ORDER BY offset').all(ctx.owner,id);
-      let position=0;const buffers:Buffer[]=[];
-      for(const part of parts){
-        const bytes=Buffer.from(part.bytes as Uint8Array);
-        if(Number(part.offset)!==position||bytes.length!==Math.min(chunkBytes,row.size-position))reject(409,'Upload integrity check failed.');
-        buffers.push(bytes);position+=bytes.length;
+      // Keep just the assembled file and the current SQLite row in memory.
+      const bytes = Buffer.alloc(row.size);
+      const parts = this.db.prepare('SELECT offset,bytes FROM upload_chunks WHERE owner=? AND id=? ORDER BY offset').iterate(ctx.owner, id);
+      let position = 0;
+      for (const part of parts) {
+        const chunk = part.bytes as Uint8Array;
+        if (position === row.size || Number(part.offset) !== position ||
+            chunk.length !== Math.min(chunkBytes, row.size - position))
+          reject(409, 'Upload integrity check failed.');
+        bytes.set(chunk, position);
+        position += chunk.length;
       }
-      if(position!==row.size)reject(409,'Upload integrity check failed.');
-      const bytes=Buffer.concat(buffers,position);
+      if (position !== row.size) reject(409, 'Upload integrity check failed.');
       if(row.digest&&sha(bytes)!==row.digest)reject(409,'File checksum did not match. Discard and start again.');
       const mime=fileMime(row.name,bytes);
       const requestHash=createHash('sha256').update(JSON.stringify([row.name,target?.source??null,target?.identity??null])).update(bytes).digest('hex');

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, readdir, rm, mkdir, access } from 'node:fs/promises';
+import fsp, { readFile, writeFile, readdir, rm, mkdir, access } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join, resolve, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -125,6 +126,51 @@ test('empty recovery archive and independent restoration keys; rejects reordered
     await assert.rejects(access(join(dir,'bad-order')));
   }finally{
     storage?.close();
+    if(/^pocketpc-recovery-test-[^\\/]+$/.test(relative(resolve(tmpdir()),resolve(dir))))await rm(dir,{recursive:true,force:true});
+  }
+});
+
+test('recovery archive publication preserves a destination created during backup',{timeout:30000},async t=>{
+  const dir=await fixtureDirectory('pocketpc-recovery-test-');
+  const source=join(dir,'state.sqlite'),archive=join(dir,'backup.ppcrecovery');
+  const storage=new Storage(source,new Map());storage.close();
+  const original=Buffer.from('another process created this file');
+  const realLink=fsp.link;
+  let attempted=false;
+  try{
+    t.mock.method(fsp,'link',async(from,to)=>{
+      if(to===archive){attempted=true;await writeFile(to,original,{flag:'wx'});}
+      return realLink(from,to);
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(createRecoveryBackup(source,archive,'conflict fixture passphrase'),/already exists/);
+    assert.equal(attempted,true);
+    assert.deepEqual(await readFile(archive),original);
+    assert.equal((await readdir(dir)).some(name=>name.endsWith('.tmp')),false);
+  }finally{
+    t.mock.restoreAll();syncBuiltinESMExports();
+    if(/^pocketpc-recovery-test-[^\\/]+$/.test(relative(resolve(tmpdir()),resolve(dir))))await rm(dir,{recursive:true,force:true});
+  }
+});
+
+test('Windows recovery can publish an archive without hard links',{skip:process.platform!=='win32',timeout:30000},async t=>{
+  const dir=await fixtureDirectory('pocketpc-recovery-test-');
+  const source=join(dir,'state.sqlite'),archive=join(dir,'backup.ppcrecovery'),pass='fallback fixture passphrase';
+  const storage=new Storage(source,new Map());storage.close();
+  const realLink=fsp.link;
+  let attempted=false;
+  try{
+    t.mock.method(fsp,'link',async(from,to)=>{
+      if(to===archive){attempted=true;throw Object.assign(Error('Hard links unavailable'),{code:'ENOTSUP'});}
+      return realLink(from,to);
+    });
+    syncBuiltinESMExports();
+    const counts=await createRecoveryBackup(source,archive,pass);
+    assert.equal(attempted,true);
+    assert.deepEqual(await restoreRecoveryBackup(archive,join(dir,'restored'),pass),counts);
+    assert.equal((await readdir(dir)).some(name=>name.endsWith('.tmp')),false);
+  }finally{
+    t.mock.restoreAll();syncBuiltinESMExports();
     if(/^pocketpc-recovery-test-[^\\/]+$/.test(relative(resolve(tmpdir()),resolve(dir))))await rm(dir,{recursive:true,force:true});
   }
 });

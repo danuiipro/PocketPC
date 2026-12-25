@@ -67,7 +67,14 @@ test('resumable upload HTTP: interrupted chunks, restart, isolation, integrity, 
     await close();await start();
     assert.equal((await begin(upload,owner,meta)).received,chunkBytes);
     await put(upload,owner,chunkBytes,bytes.subarray(chunkBytes,2*chunkBytes));
-    await put(upload,owner,2*chunkBytes,bytes.subarray(2*chunkBytes));
+    const lastChunk = bytes.subarray(2 * chunkBytes);
+    await put(upload, owner, 2 * chunkBytes, lastChunk);
+    const setLastChunk = value => inspect(db => db.prepare('UPDATE upload_chunks SET bytes=? WHERE id=? AND offset=?').run(value, upload, 2 * chunkBytes));
+    setLastChunk(lastChunk.subarray(1));
+    await finish(upload, owner, 409);
+    assert.equal((await status(upload, owner)).complete, false);
+    assert.equal((await json('files', 'GET', owner)).some(item => item.name === meta.name), false);
+    setLastChunk(lastChunk);
     const results=await Promise.all([finish(upload,owner),finish(upload,owner)]);
     assert.equal(results[0].file.id,results[1].file.id);
     const file=results[0].file;

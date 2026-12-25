@@ -13,6 +13,7 @@ import { listenWithRetry,bindFailure } from './listen-policy.ts';
 
 type Access={token:string;role:'sync'|'read'};
 type Settings={origin:string;host:string;token?:string;devices?:Access[];database:string;clients:string[];peers?:string[];tls?:{cert:Buffer;key:Buffer}};
+const uploadIdleTimeout=30_000;
 const hash=(value:string)=>createHash('sha256').update(value).digest();
 const json=(res:ServerResponse,status:number,body:unknown)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(body));
 const staticRoutes=new Map([
@@ -110,12 +111,26 @@ export function createCloudService(settings:Settings){
         activeUpload=true;
         try{
           const chunks:Buffer[]=[];let received=0;
-          for await(const chunk of req){
-            received+=chunk.length;
-            if(received>length||received>snapshotLimit)throw Error('Snapshot size limit exceeded.');
-            chunks.push(chunk);
+          const uploadSocket=req.socket;
+          const previousTimeout=uploadSocket.timeout??0;
+          const stopIdleUpload=()=>req.destroy();
+          // A connected client that stops sending body bytes must also release the upload slot.
+          req.once('timeout',stopIdleUpload);
+          try{
+            req.setTimeout(uploadIdleTimeout);
+            for await(const chunk of req){
+              received+=chunk.length;
+              if(received>length||received>snapshotLimit)throw Error('Snapshot size limit exceeded.');
+              chunks.push(chunk);
+            }
+          }catch(error){
+            if(!req.complete&&req.destroyed)return;
+            throw error;
+          }finally{
+            req.off('timeout',stopIdleUpload);
+            if(!uploadSocket.destroyed)uploadSocket.setTimeout(previousTimeout);
           }
-          if(received!==length)return json(res,400,{error:'Snapshot interrupted.'});
+          if(!req.complete||received!==length)return json(res,400,{error:'Snapshot interrupted.'});
           const bytes=Buffer.concat(chunks,received);
           if(!snapshotShape(bytes))return json(res,400,{error:'Invalid encrypted snapshot envelope.'});
           const revision=randomBytes(32).toString('hex');

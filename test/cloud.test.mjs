@@ -75,19 +75,39 @@ test('cloud snapshot API: isolation, revision races, limits, restart and key rot
     assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),envelope(1));
     assert.equal((await push(envelope(2),{'If-None-Match':'*'})).status,412);
     const broken=await new Promise(resolve=>{
-      const request=rawRequest(origin+'/v1/snapshot',{method:'PUT',headers:{
+      const request=rawRequest(origin+'/v1/snapshot',{method:'PUT',agent:false,headers:{
         Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','If-Match':rev,'Content-Length':snapshotLimit+1}},res=>{res.resume();resolve(res.statusCode)});
       request.on('error',()=>resolve(400));request.end();
     });
     assert.equal(broken,400);
     assert.equal((await req('HEAD')).headers.get('etag'),rev);
-    // A partial transfer cannot replace the committed snapshot.
-    await new Promise(resolve=>{
-      const request=rawRequest(origin+'/v1/snapshot',{method:'PUT',headers:{
-        Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','If-Match':rev,'Content-Length':200}},()=>resolve());
-      request.on('error',()=>resolve());request.write(envelope(3));setTimeout(()=>request.destroy(),40);
-    });
-    assert.equal((await req('HEAD')).headers.get('etag'),rev);
+    // An incomplete transfer reserves the slot until the client disconnects or idles out.
+    for(const idle of [false,true]){
+      const incoming=once(instance.server,'request');
+      const partial=rawRequest(origin+'/v1/snapshot',{method:'PUT',agent:false,signal:AbortSignal.timeout(5000),headers:{
+        Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','If-Match':rev,'Content-Length':200}});
+      const clientError=new Promise(resolve=>{
+        partial.once('error',resolve);
+        partial.once('response',response=>{response.resume();resolve(new Error('Unexpected response '+response.statusCode))});
+      });
+      try{
+        partial.write(envelope(3));
+        const [upload]=await incoming;
+        const closed=new Promise(resolve=>upload.once('close',resolve));
+        const busy=await push(envelope(2),{'If-Match':rev});
+        assert.equal(busy.status,429);
+        await busy.json();
+        if(idle){
+          assert(upload.socket.timeout>0,'An incomplete upload must have an idle timeout.');
+          upload.socket.setTimeout(20);
+        }else partial.destroy();
+        assert.equal((await clientError).code,'ECONNRESET');
+        await closed;
+        const retained=await req();
+        assert.equal(retained.headers.get('etag'),rev);
+        assert.deepEqual(Buffer.from(await retained.arrayBuffer()),envelope(1));
+      }finally{partial.destroy()}
+    }
     const results=await Promise.all([push(envelope(2),{'If-Match':rev}),push(envelope(3),{'If-Match':rev})]);
     assert.equal(results.filter(r=>r.status===201).length,1);
     assert(results.every(r=>[201,412,429].includes(r.status)));
