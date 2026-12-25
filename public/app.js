@@ -353,7 +353,7 @@ function syncClass(file) {
 
 function syncSummary() {
   const sync = state.sync;
-  if (!workspaceConnected) return 'PC connection unavailable / last known workspace';
+  if (!workspaceConnected) return 'PC connection unavailable · last known workspace';
   if (!sync.configured) return 'Folder sync off';
   if (sync.state === 'paused') return 'Synchronization paused';
   if (sync.state === 'scanning') return 'Scanning folder…';
@@ -361,9 +361,9 @@ function syncSummary() {
   const folders = sync.folders ?? [sync];
   const count = folders.filter(folder => folder.state === 'online').length;
   const unavailable = folders.length-count;
-  const suffix = unavailable ? ' / '+unavailable+' not online' : '';
-  if (sync.liveBrowse) return (sync.indexed ?? 0) + ' files on PC / on-demand access' + suffix;
-  return sync.synced + (sync.synced === 1 ? ' file synced' : ' files synced') + ' / ' + count + (count === 1 ? ' folder online' : ' folders online') + suffix;
+  const suffix = unavailable ? ' · '+unavailable+' not online' : '';
+  if (sync.liveBrowse) return (sync.indexed ?? 0) + ' files on PC, opened on demand' + suffix;
+  return sync.synced + (sync.synced === 1 ? ' file synced' : ' files synced') + ' · ' + count + (count === 1 ? ' folder online' : ' folders online') + suffix;
 }
 
 function desktopStatusTone(){
@@ -373,7 +373,7 @@ function updateSyncSummary(){
   const summary=app.querySelector('#sync-summary');
   if(!summary)return;
   const desktop=summary.classList.contains('desktop-sync');
-  summary.textContent=(desktop&&workspaceConnected?'Connected / ':'')+syncSummary();
+  summary.textContent=(desktop&&workspaceConnected?'PC connected · ':'')+syncSummary();
   if(desktop)summary.dataset.tone=desktopStatusTone();
 }
 function lastSeenText(){
@@ -611,14 +611,14 @@ function emptyFiles() {
   return '<div class="empty live-empty"><p><strong>' + title + '</strong> ' + note + '</p><button class="primary" id="empty-live-files" data-live-files data-from-view>Browse PC live</button></div>';
 }
 
-function fileRows(list, choose = false) {
+function fileRows(list, choose = false, mark = null) {
   if (!list.length) return emptyFiles();
   return list.map(file => `
     <article class="file-row">
       <button class="file-open" data-${choose ? 'select-drop' : 'preview'}="${file.id}" ${choose ? 'aria-pressed="' + state.selected.has(file.id) + '"' : ''}>
         ${choose ? '<span class="select-mark" aria-hidden="true">' + (state.selected.has(file.id) ? '✓' : '') + '</span>' : ''}
         <span class="file-icon type-${kind(file).toLowerCase()}">${kind(file)}</span>
-        <span class="file-label"><strong>${file.favorite ? '<span class="file-star" aria-label="Favorite">★ </span>' : ''}${escape(file.name)}</strong><small>${escape(file.folder)}${file.offline ? ' <span class="offline-copy">· Waiting for PC</span>' : ''}</small>
+        <span class="file-label"><strong>${file.favorite ? '<span class="file-star" aria-label="Favorite">★ </span>' : ''}${escape(file.name)}</strong><small>${escape(file.folder)}${file.offline ? ' <span class="offline-copy">· Waiting for PC</span>' : ''}${file.id === mark ? ' · Last opened' : ''}</small>
         <small data-file-sync="${escape(file.id)}" class="${syncClass(file)}" ${syncLabel(file)?'':'hidden'}>${syncLabel(file)}</small></span>
       </button>
       ${file.size ? `<span class="file-state">${size(file.size)}</span>` : ''}
@@ -678,7 +678,7 @@ function folderNavigation() {
     const cards=children.map(folder=>{
       const count=state.files.filter(file=>file.folder===folder||file.folder.startsWith(folder+' / ')).length;
       const label=folder.split(' / ').pop();
-      return `<button class="library-location-card" data-folder="${escape(folder)}" title="${escape(folder)}" aria-pressed="false"><span class="library-folder-icon">${icon('files')}</span><span><strong>${escape(label)}</strong><small>${copyCount(count)}</small></span>${icon('next')}</button>`;
+      return `<button class="library-location-card" data-folder="${escape(folder)}" title="${escape(folder)}" aria-pressed="false">${folderArt()}<strong>${escape(label)}</strong><small>${copyCount(count)}</small></button>`;
     }).join('');
     return `<div class="folder-breadcrumb"><button class="text-btn" data-folder="">All files</button>${state.folder?'<span> / </span><strong>'+escape(state.folder)+'</strong>':''}${state.folder&&state.role==='owner'&&!rootFolders().includes(state.folder)?'<button class="text-btn pin-folder" data-pin-folder="'+escape(state.folder)+'">Add to desktop</button>':''}</div>
       ${state.folder?`<button class="library-up text-btn" data-folder="${escape(parent)}">${icon('back')} Up one level</button>`:''}
@@ -715,9 +715,9 @@ function filesLibrary(){
     ${state.sync.liveBrowse?'<button class="secondary" data-live-files>Browse PC live</button>':''}
     ${ownerActions?'<button class="secondary" data-new-note>New note</button>':''}
     ${ownerActions&&state.sync.recursive?'<button class="secondary" data-new-folder '+(state.sync.targetReady?'':'hidden')+'>New folder</button>':''}</div>
-    <section class="library-quick" aria-labelledby="quick-heading"><div class="section-title"><h2 id="quick-heading">Quick access</h2><small>Approved locations</small></div><div id="folder-navigation">${folderNavigation()}</div></section>
+    <section class="library-quick" aria-labelledby="quick-heading"><div class="section-title"><h2 id="quick-heading">Folders</h2></div><div id="folder-navigation">${folderNavigation()}</div></section>
     <section class="library-results" aria-labelledby="library-heading">
-      <div class="section-title"><h2 id="library-heading">${state.folder?escape(state.folder.split(' / ').pop()):'Workspace files'}</h2><label class="library-sort"><span class="sr-only">Sort files</span><select id="sort">${[['name','Name'],['recent','Recently added'],['size','Largest'],['type','Type']].map(([key,label])=>`<option value="${key}" ${state.sort===key?'selected':''}>Sort: ${label}</option>`).join('')}</select></label></div>
+      <div class="section-title"><h2 id="library-heading">${state.folder?escape(state.folder.split(' / ').pop()):'Copies'}</h2><label class="library-sort"><span class="sr-only">Sort files</span><select id="sort">${[['name','Name'],['recent','Recently added'],['size','Largest'],['type','Type']].map(([key,label])=>`<option value="${key}" ${state.sort===key?'selected':''}>Sort: ${label}</option>`).join('')}</select></label></div>
       <div class="library-toolbar"><div class="library-filters" aria-label="File type">${libraryCategories.map(([key,label])=>`<button data-file-category="${key}" aria-pressed="${state.category===key}">${label}</button>`).join('')}</div>
       <div class="library-view-controls"><button class="secondary library-favorites" data-favorites aria-pressed="${state.favoriteOnly}">Favorites</button><button class="secondary library-mode" data-file-layout="list" aria-label="List view" title="List view" aria-pressed="${state.fileLayout==='list'}"><span class="library-list-icon" aria-hidden="true"></span></button><button class="secondary library-mode" data-file-layout="grid" aria-label="Grid view" title="Grid view" aria-pressed="${state.fileLayout==='grid'}"><span class="library-grid-icon" aria-hidden="true"></span></button></div></div>
       <div class="library-result-meta"><span id="result-count" role="status" aria-live="polite">${visibleFiles().length} files</span><span>${workspaceConnected?'Copies stored in PocketPC':'Last-known metadata'}</span></div>
@@ -731,7 +731,7 @@ function filesLibrary(){
    never moves or renames PC files and never copies bytes. Only hashes, file ids,
    positions and the owner's own board names are remembered on this device. */
 const DESK_KEY='pocketpc.desk';
-const DESK_GAP=14;
+const DESK_GAP=8;
 let deskDrag=null;
 let deskReturnRef=null;
 let deskSkipClickUntil=0;
@@ -742,9 +742,10 @@ const validRef=ref=>typeof ref==='string'&&/^[fp]:[\w-]{1,128}$/.test(ref);
 function loadDesk(){
   let saved=null;
   try{saved=JSON.parse(stored('localStorage',DESK_KEY));}catch{}
-  const desk={v:1,mode:'free',view:'grid',sort:'kind',pos:{},undo:null,pins:[],boards:[]};
+  const desk={v:1,mode:'free',view:'grid',sort:'kind',recent:false,pos:{},undo:null,pins:[],boards:[]};
   if(!saved||typeof saved!=='object')return desk;
   const positions=source=>Object.fromEntries(Object.entries(source??{}).filter(([,at])=>Number.isFinite(at?.x)&&Number.isFinite(at?.y)).map(([ref,at])=>[ref,{x:Math.min(1,Math.max(0,at.x)),y:Math.min(6000,Math.max(0,at.y)),z:Number.isInteger(at.z)?at.z:1,h:Number.isFinite(at.h)?at.h:0}]));
+  desk.recent=saved.recent===true;
   if(saved.mode==='ordered')desk.mode='ordered';
   if(saved.view==='list')desk.view='list';
   if(saved.sort==='name')desk.sort='name';
@@ -770,32 +771,25 @@ function resolveRef(ref){
 }
 function refName(ref){
   if(ref.startsWith('b:'))return loadDesk().boards.find(board=>'b:'+board.id===ref)?.name??'Board';
-  if(ref.startsWith('w:'))return ({'w:pc':'My PC','w:drop':'Drop','w:continue':'Continue working','w:recent':'Recent files','w:incoming':'Returns and PC saves','w:offline':'Offline copies'})[ref]??'Widget';
   return resolveRef(ref)?.name??'Item';
 }
 
-function folderArt(label){
-  const sheets=filesIn(label).slice(-3).map(file=>'<i class="type-'+escape(kind(file).toLowerCase())+'">'+escape(kind(file).slice(0,4))+'</i>').join('');
-  return '<span class="folder-art" aria-hidden="true"><span class="folder-back"></span><span class="folder-sheets">'+(sheets||'<i></i><i></i>')+'</span><span class="folder-front"></span></span>';
-}
+const folderArt=()=>'<span class="folder-art" aria-hidden="true"></span>';
 function gripButton(ref,name){
   return '<button type="button" class="desk-grip" data-grip="'+escape(ref)+'" aria-label="Arrange '+escape(name)+'. Arrow keys move it, Enter opens options." title="Arrange"><span aria-hidden="true">•••</span></button>';
 }
 function deskIcon(ref,name,type,inner,extra=''){
   return '<div class="desk-item desk-icon desk-'+type+'" data-item="'+escape(ref)+'"'+extra+'>'+inner+gripButton(ref,name)+'</div>';
 }
-function deskWidget(ref,type,title,body){
-  return '<section class="desk-item desk-widget desk-'+type+'" data-item="'+ref+'" aria-label="'+escape(title)+'"><div class="desk-bar"><h2>'+escape(title)+'</h2>'+gripButton(ref,title)+'</div>'+body+'</section>';
-}
-function folderIcon(item,index){
+function folderIcon(item){
   const count=filesIn(item.label).length;
-  return deskIcon(item.ref,item.name,'folder','<button class="desk-open desktop-location" data-project="'+escape(item.label)+'" title="'+escape(item.label)+'">'+folderArt(item.label)+'<strong>'+escape(item.name)+'</strong><small>'+copyCount(count)+'</small></button>',' data-tile="'+(index%4)+'"');
+  return deskIcon(item.ref,item.name,'folder','<button class="desk-open desktop-location" data-project="'+escape(item.label)+'" title="'+escape(item.label)+'">'+folderArt()+'<strong>'+escape(item.name)+'</strong><small>'+copyCount(count)+'</small></button>');
 }
 function fileIcon(item){
   const file=item.file;
   return deskIcon(item.ref,file.name,'file','<button class="desk-open" data-preview="'+escape(file.id)+'" title="'+escape(file.name)+'"><span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(file).toLowerCase())+'">'+escape(kind(file))+'</span></span><strong>'+escape(file.name)+'</strong><small>'+(Number.isFinite(file.size)?size(file.size):'Shortcut')+'</small></button>');
 }
-const itemArt=item=>item.type==='folder'?folderArt(item.label):'<span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(item.file).toLowerCase())+'">'+escape(kind(item.file))+'</span></span>';
+const itemArt=item=>item.type==='folder'?folderArt():'<span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(item.file).toLowerCase())+'">'+escape(kind(item.file))+'</span></span>';
 function modeSwitch(current,attribute,label){
   return '<div class="mode-switch" role="group" aria-label="'+escape(label)+'">'+[['free','Free'],['ordered','Ordered']].map(([mode,name])=>'<button type="button" '+attribute+'="'+mode+'" aria-pressed="'+(current===mode)+'">'+name+'</button>').join('')+'</div>';
 }
@@ -806,57 +800,48 @@ function boardPanel(board){
   return '<section class="desk-item desk-widget desk-board" data-item="'+ref+'" aria-label="Board '+escape(board.name)+'"><div class="desk-bar"><h2><button type="button" class="board-title" data-board="'+board.id+'">'+escape(board.name)+' <small>'+items.length+(items.length===1?' item':' items')+'</small></button></h2>'+modeSwitch(board.mode,'data-board-id="'+board.id+'" data-board-mode','Layout of board '+board.name)+gripButton(ref,board.name)+'</div><div class="group-area '+(free?'free':'ordered')+'" data-group="'+board.id+'">'+(cells||'<p class="empty">Drag a folder or file here, or open the board to add one.</p>')+'</div></section>';
 }
 
-function desktopContinue(){
-  const opened=byId(lastOpened);
-  const file=opened&&!opened.offline?opened:state.files.find(item=>!item.offline);
-  if(!file&&state.sync.liveBrowse)return '<div class="desktop-continue-empty"><span class="desktop-document-mark">'+icon('files')+'</span><div><h3>Your files are on the PC</h3><p>Open them live. Nothing is copied into PocketPC until you choose to.</p><button class="primary" id="continue-live-files" data-live-files>Browse PC live '+icon('next')+'</button></div></div>';
-  if(!file)return '<div class="desktop-continue-empty"><span class="desktop-document-mark">'+icon('files')+'</span><div><h3>No recently opened file</h3><p>Open an approved PC file to continue working here.</p><button class="primary" data-page="Files">Browse files '+icon('next')+'</button></div></div>';
-  const type=escape(kind(file)),status=syncLabel(file);
-  return `<div class="desktop-continue-file"><div class="desktop-continue-copy"><p class="desktop-file-kicker">${opened?.id===file.id?'Last opened':'Available file'} / ${type}</p>
-    <h3>${escape(file.name)}</h3><p>${escape(file.folder)}${Number.isFinite(file.size)?' / '+size(file.size):''}</p>
-    <small data-file-sync="${escape(file.id)}" class="${syncClass(file)}" ${status?'':'hidden'}>${escape(status)}</small>
-    <div class="actions"><button class="primary resume-file" data-preview="${escape(file.id)}">${icon('next')} Open file</button><button class="secondary" data-drop="${escape(file.id)}" aria-label="Drop ${escape(file.name)} from Continue">${icon('drop')} Drop copy</button></div></div>
-    <div class="desktop-document-mark" aria-hidden="true"><span class="file-icon type-${type.toLowerCase()}">${type}</span></div></div>`;
+/* Off by default. The last opened file leads, so work can be continued from here. */
+function recentRows(){
+  const opened=byId(lastOpened),rest=[...state.files].reverse().filter(file=>file!==opened);
+  return fileRows([...(opened?[opened]:[]),...rest].slice(0,5),false,opened?.id);
 }
-function desktopSaves(){
-  if(!state.jobs.length)return '';
-  const saved=state.jobs.filter(job=>job.state==='saved').length,waiting=state.jobs.length-saved;
-  return '<button class="text-btn desk-saves-link" data-page="My PC">PC saves: '+saved+' saved'+(waiting?', '+waiting+' waiting':'')+' '+icon('next')+'</button>';
+function desktopRecent(){
+  return '<section class="desktop-recent" aria-labelledby="recent-heading"><h2 id="recent-heading">Recent</h2><div class="file-list" id="desktop-recent-list">'+recentRows()+'</div><div class="desk-actions"><button class="text-btn" data-page="Files">All files</button>'+
+    (state.sync.liveBrowse?'<button class="text-btn" data-live-files>Browse PC live</button><button class="text-btn" data-recent-pc>Recently modified on PC</button>':'')+'</div></section>';
+}
+/* Only things that need attention appear beside the status. */
+function desktopNotes(){
+  const returns=state.activity.filter(session=>session.returned&&!session.approved).length;
+  const waiting=state.jobs.filter(job=>job.state!=='saved').length;
+  return (returns?'<button type="button" class="text-btn" data-drop-returns>'+returns+(returns===1?' return':' returns')+' to review</button>':'')+
+    (waiting?'<button type="button" class="text-btn desk-saves-link" data-page="My PC">'+waiting+' waiting to save</button>':'');
+}
+function desktopStatus(){
+  return '<div class="desk-status"><p id="sync-summary" class="desktop-sync" data-tone="'+desktopStatusTone()+'">'+escape((workspaceConnected?'PC connected · ':'')+syncSummary())+'</p><div id="desktop-notes">'+desktopNotes()+'</div></div>';
 }
 function desktopCanvas(){
   const desk=loadDesk();
   const grouped=new Set(desk.boards.flatMap(board=>board.items));
   const roots=rootFolders().map(label=>({ref:folderRef(label),type:'folder',label,name:label.split(' / ').pop()}));
   const shortcuts=desk.pins.filter(ref=>!roots.some(root=>root.ref===ref)&&!grouped.has(ref)).map(resolveRef).filter(Boolean);
-  const recent=[...state.files].reverse().slice(0,4);
-  const icons=[
-    ...roots.filter(root=>!grouped.has(root.ref)).map((item,index)=>({name:item.name,markup:folderIcon(item,index)})),
-    {name:'Drop',markup:deskIcon('w:drop','Drop','drop','<button class="desk-open" data-page="Drop" aria-label="Drop: send or receive files"><span class="drop-orb" aria-hidden="true">'+icon('drop')+'</span><strong>Drop</strong><small>Send a copy</small></button>')},
-    ...shortcuts.map((item,index)=>({name:item.name,markup:item.type==='folder'?folderIcon(item,index+1):fileIcon(item)})),
-  ];
+  const icons=[...roots.filter(root=>!grouped.has(root.ref)),...shortcuts].map(item=>({name:item.name,markup:item.type==='folder'?folderIcon(item):fileIcon(item)}));
   const groups=desk.boards.map(board=>({name:board.name,markup:boardPanel(board)}));
   const ordered=desk.mode==='ordered';
   let arranged=[...icons,...groups];
   if(ordered&&desk.sort==='name')arranged=arranged.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
-  const items=[
-    deskWidget('w:pc','status','My PC',`<p id="sync-summary" class="desktop-sync" data-tone="${desktopStatusTone()}">${escape((workspaceConnected?'Connected / ':'')+syncSummary())}</p><button class="desktop-pc-detail secondary" data-page="My PC">${icon('pc')} PC details</button>${roots.length?'':'<p class="muted">Choose an approved PC folder in setup.</p>'}`),
-    ...arranged.map(entry=>entry.markup),
-    deskWidget('w:continue','continue','Continue working',`<div id="desktop-continue-body">${desktopContinue()}</div>`),
-    deskWidget('w:recent','recent desktop-recent','Recent files',`<div class="file-list">${fileRows(recent)}</div><div class="desk-actions"><button class="text-btn" data-page="Files">View all ${icon('next')}</button>${state.sync.liveBrowse?'<button class="text-btn" data-recent-pc>Recently modified on PC</button>':''}</div>`),
-    deskWidget('w:incoming','incoming desktop-incoming','Returns and PC saves',`<div id="activity">${activity()}</div><div id="desktop-saves">${desktopSaves()}</div><div class="desk-actions"><button class="text-btn" data-drop-returns>Review returns ${icon('next')}</button></div>`),
-    ...(offlineFilesAvailable()?[deskWidget('w:offline','offline desktop-offline','Offline copies',`<a href="/offline-files" class="desktop-offline-link"><span class="desktop-offline-icon">${icon('download')}</span><span><strong>Offline workspace</strong><small>Open encrypted copies on this device</small></span>${icon('next')}</a><a href="/offline" class="desktop-outbox-link">Offline outbox ${icon('next')}</a>`)]:[]),
-  ];
-  return '<div class="desk '+desk.mode+(ordered&&desk.view==='list'?' list':'')+'">'+items.join('')+'</div>';
+  return desktopStatus()+'<div class="desk '+desk.mode+(ordered&&desk.view==='list'?' list':'')+'">'+arranged.map(entry=>entry.markup).join('')+'</div>'+
+    (arranged.length?(ordered?'':'<p class="desk-hint">Touch and hold an item to move it or see options.</p>'):'<p class="empty">No folders yet. Choose an approved PC folder in setup.</p>')+
+    (desk.recent?desktopRecent():'');
 }
 function deskControls(){
   const desk=loadDesk();
-  return modeSwitch(desk.mode,'data-desk-mode','Desktop layout')+'<button type="button" class="glass" data-desk-new><span aria-hidden="true">＋</span> Board</button>'+
-    (desk.mode==='free'?'<button type="button" class="glass" data-desk-tidy>Tidy up</button>'+(desk.undo?'<button type="button" class="glass" data-desk-undo>Undo tidy</button>':''):
-    '<select class="glass" data-desk-view aria-label="Ordered view and sorting">'+[['grid:kind','Grid by kind'],['grid:name','Grid by name'],['list:kind','List by kind'],['list:name','List by name']].map(([value,name])=>'<option value="'+value+'"'+(value===desk.view+':'+desk.sort?' selected':'')+'>'+name+'</option>').join('')+'</select>');
+  return modeSwitch(desk.mode,'data-desk-mode','Desktop layout')+'<button type="button" data-desk-new aria-label="New board">+ Board</button>'+
+    (desk.mode==='free'?'<button type="button" data-desk-tidy>Tidy</button>'+(desk.undo?'<button type="button" data-desk-undo>Undo tidy</button>':''):
+    '<select data-desk-view aria-label="Ordered view and sorting">'+[['grid:kind','Grid by kind'],['grid:name','Grid by name'],['list:kind','List by kind'],['list:name','List by name']].map(([value,name])=>'<option value="'+value+'"'+(value===desk.view+':'+desk.sort?' selected':'')+'>'+name+'</option>').join('')+'</select>')+
+    '<button type="button" data-desk-recent aria-pressed="'+desk.recent+'">Recent</button>';
 }
 function desktopHeading(){
-  const date=new Intl.DateTimeFormat(undefined,{weekday:'short',day:'numeric',month:'long'}).format(new Date());
-  return `<header class="workspace-head desktop-heading"><div class="page-title"><p class="page-kicker">${escape(date)}</p><h1>Home PC<span aria-hidden="true" class="desktop-dot">.</span></h1></div><div class="desk-tools">${deskControls()}</div></header>`;
+  return '<header class="workspace-head desktop-heading"><div class="page-title"><h1>Home PC</h1></div><div class="desk-tools">'+deskControls()+'</div></header>';
 }
 
 /* Layout: remembered positions first, everything else takes the first free spot. */
@@ -1040,7 +1025,7 @@ function boardWindow(id){
   const candidates=[...folderLabels().map(label=>({ref:folderRef(label),name:label,type:'Folder'})),...state.files.filter(file=>!file.offline).map(file=>({ref:'p:'+file.id,name:file.name,type:file.folder}))].filter(item=>validRef(item.ref)&&!board.items.includes(item.ref));
   sheet(`<h2>${escape(board.name)}</h2><p class="muted">${BOARD_NOTE}</p>
     <div class="board-layout"><span>Board layout</span>${modeSwitch(board.mode,'data-board-id="'+board.id+'" data-board-mode','Layout of board '+board.name)}</div>
-    <div class="board-grid">${items.map(item=>`<div class="board-cell"><button class="desk-open" data-desk-open="${item.ref}">${item.type==='folder'?folderArt(item.label):'<span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(item.file).toLowerCase())+'">'+escape(kind(item.file))+'</span></span>'}<strong>${escape(item.name)}</strong></button><button class="text-btn" data-board-take="${item.ref}" data-board-id="${board.id}" aria-label="Take ${escape(item.name)} out of this board">Take out</button></div>`).join('')||'<p class="empty">Empty. Drag a folder or file onto this board, or add one below.</p>'}</div>
+    <div class="board-grid">${items.map(item=>`<div class="board-cell"><button class="desk-open" data-desk-open="${item.ref}">${itemArt(item)}<strong>${escape(item.name)}</strong></button><button class="text-btn" data-board-take="${item.ref}" data-board-id="${board.id}" aria-label="Take ${escape(item.name)} out of this board">Take out</button></div>`).join('')||'<p class="empty">Empty. Drag a folder or file onto this board, or add one below.</p>'}</div>
     <details class="board-more"><summary>Add items</summary><div class="menu-list">${candidates.map(item=>`<button class="secondary" data-board-add="${board.id}" data-ref="${item.ref}"><strong>${escape(item.name)}</strong><small>${escape(item.type)}</small></button>`).join('')||'<p class="empty">Everything is already here.</p>'}</div></details>
     <details class="board-more"><summary>Rename or delete board</summary><form id="board-rename"><label for="board-name">Board name</label><input id="board-name" name="name" required maxlength="40" value="${escape(board.name)}" autocomplete="off"><p role="alert"></p><button class="secondary" type="submit">Rename</button></form><button class="secondary" data-board-delete="${board.id}">Delete board (keeps every file)</button></details>`,'glass-window','b:'+board.id);
   workingForm('#board-rename',async values=>{
@@ -1059,7 +1044,7 @@ function deskMenu(ref){
   const shortcut=desk.pins.includes(ref)&&!(label&&rootFolders().includes(label));
   sheet(`<h2>${escape(refName(ref))}</h2><p class="muted">Arranging the desktop never changes files on your PC.</p>
     <div class="menu-list">
-    ${ref==='w:pc'||ref==='w:continue'||ref==='w:recent'||ref==='w:incoming'||ref==='w:offline'?'':`<button class="primary" data-desk-open="${escape(ref)}">Open</button>`}
+    <button class="primary" data-desk-open="${escape(ref)}">Open</button>
     <div class="nudge" role="group" aria-label="Move on the desktop" ${desk.mode==='free'?'':'hidden'}>${[['left','←'],['up','↑'],['down','↓'],['right','→']].map(([direction,arrow])=>`<button class="secondary" data-nudge="${escape(ref)}" data-direction="${direction}" aria-label="Move ${direction}">${arrow}</button>`).join('')}</div>
     ${movable?desk.boards.map(board=>`<button class="secondary" data-board-add="${board.id}" data-ref="${escape(ref)}">Add to board: ${escape(board.name)}</button>`).join('')+`<button class="secondary" data-board-with="${escape(ref)}">New board with this</button>`:''}
     ${ref.startsWith('b:')?`<button class="secondary" data-board="${escape(ref.slice(2))}">Board options</button>`:''}
@@ -1069,7 +1054,6 @@ function openRef(ref){
   if(dialog.open)dialog.close();
   deskReturnRef=null;
   if(ref.startsWith('b:'))return boardWindow(ref.slice(2));
-  if(ref==='w:drop')return deskItem(ref)?.querySelector('[data-page]')?.click();
   const item=resolveRef(ref);
   if(item?.type==='folder'){
     state.page='Files';state.folder=item.label;state.query='';state.favoriteOnly=false;state.category='all';
@@ -1083,11 +1067,16 @@ function forgetUndo(){
   desk.undo=null;saveDesk(desk);
   app.querySelector('[data-desk-undo]')?.remove();
 }
-const deskActions=['grip','innerGrip','deskNew','deskMode','boardMode','deskTidy','deskUndo','board','deskOpen','nudge','boardWith','boardAdd','boardTake','boardDelete','pinFile','pinFolder','unpin'];
+const deskActions=['grip','innerGrip','deskNew','deskMode','boardMode','deskTidy','deskUndo','board','deskOpen','nudge','boardWith','boardAdd','boardTake','boardDelete','pinFile','pinFolder','unpin','deskRecent'];
 async function onDeskClick(data,button){
   if('grip' in data)deskMenu(data.grip);
   else if('innerGrip' in data)return;
   else if('deskNew' in data)boardForm();
+  else if('deskRecent' in data){
+    const desk=loadDesk();desk.recent=!desk.recent;saveDesk(desk);
+    refreshDesk();
+    app.querySelector('[data-desk-recent]')?.focus({preventScroll:true});
+  }
   else if(data.deskMode){
     if(loadDesk().mode!==data.deskMode){
       // Snapshot an arranged desktop before leaving it, so it returns exactly.
@@ -1157,6 +1146,26 @@ function boardUnder(item){
   const x=item.offsetLeft+item.offsetWidth/2,y=item.offsetTop+item.offsetHeight/2;
   return [...item.parentElement.querySelectorAll('.desk-board')].find(board=>x>board.offsetLeft+8&&x<board.offsetLeft+board.offsetWidth-8&&y>board.offsetTop+8&&y<board.offsetTop+board.offsetHeight-8)??null;
 }
+const within=(element,x,y)=>{const r=element.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;};
+/* Dropping outside its board puts an item on another board or back on the desktop. */
+function leaveBoard(boardId,ref,x,y){
+  const over=[...app.querySelectorAll('.desk-board')].find(board=>board.dataset.item!=='b:'+boardId&&within(board,x,y));
+  if(over){
+    const id=over.dataset.item.slice(2);
+    addToBoard(id,ref);refreshDesk();
+    message(refName(ref)+' moved to '+refName('b:'+id)+'. PC files are unchanged.');
+    return;
+  }
+  takeFromBoard(boardId,ref);refreshDesk();
+  const item=deskItem(ref);
+  if(item&&loadDesk().mode==='free'){
+    const r=item.parentElement.getBoundingClientRect();
+    placeItem(item,x-r.left-item.offsetWidth/2,y-r.top-item.offsetHeight/2);
+    rememberPositions(item);forgetUndo();
+  }
+  focusDesk(ref);
+  message(refName(ref)+' is back on the desktop. PC files are unchanged.');
+}
 function endDrag(cancel){
   const drag=deskDrag;
   if(!drag)return;
@@ -1168,8 +1177,11 @@ function endDrag(cancel){
   if(!item.isConnected)return;
   if(drag.moved||drag.held)deskSkipClickUntil=Date.now()+400;
   if(drag.inner){
-    if(cancel||!drag.moved)placeInside(item,drag.left,drag.top);
-    else rememberInside(item);
+    const board=item.closest('.desk-board');
+    item.style.translate='';board.classList.remove('dragging');
+    if(cancel||!drag.moved)return;
+    if(!within(board,drag.px,drag.py))leaveBoard(board.dataset.item.slice(2),item.dataset.ref,drag.px,drag.py);
+    else if(item.closest('.group-area.free')){placeInside(item,drag.left+drag.dx,drag.top+drag.dy);rememberInside(item);}
     return;
   }
   if(cancel){placeItem(item,drag.left,drag.top);layoutDesk();return;}
@@ -1187,7 +1199,7 @@ function endDrag(cancel){
   forgetUndo();
 }
 app.addEventListener('pointerdown',event=>{
-  const inner=event.target.closest('.group-area.free .group-item');
+  const inner=event.target.closest('.group-area .group-item');
   const item=inner??event.target.closest('.desk-item');
   if(!item||event.button!==0||deskDrag)return;
   const grip=event.target.closest('.desk-grip');
@@ -1209,8 +1221,13 @@ window.addEventListener('pointermove',event=>{
   if(!drag.moved&&!far)return;
   drag.moved=true;
   drag.item.classList.add('lifted');
+  if(drag.inner){
+    Object.assign(drag,{dx,dy,px:event.clientX,py:event.clientY});
+    drag.item.style.translate=dx+'px '+dy+'px';
+    drag.item.closest('.desk-board').classList.add('dragging');
+    return;
+  }
   drag.item.style.zIndex=9999;
-  if(drag.inner){placeInside(drag.item,drag.left+dx,drag.top+dy);return;}
   placeItem(drag.item,drag.left+dx,drag.top+dy);
   const canvas=drag.item.parentElement;
   canvas.style.height=Math.max(canvas.offsetHeight,drag.item.offsetTop+drag.item.offsetHeight)+'px';
@@ -1276,7 +1293,7 @@ function renderOwner() {
     Drop: `<section class="library-view drop-workspace">
       <div class="drop-mode-bar" aria-label="Transfer mode"><span aria-current="page">${icon('drop')} Send</span>
       <a href="${receiverPath}">${icon('inbox')} Receive</a><button data-drop-returns>Returns</button></div>
-      <div class="drop-intro"><div class="drop-intro-symbol">${icon('drop')}</div><div><h2>Send to another device</h2><p>Drop sends a copy to another device with a six-digit code or a guest link. No app or account needed.</p></div></div>
+      <p class="drop-intro">Send a copy to another device with a six-digit code or a guest link. It needs no app or account.</p>
       <div class="drop-utilities"><button class="secondary" data-receive-address>${icon('link')} Receiver address</button><button class="secondary" data-request-drop>${icon('inbox')} Request a Drop</button><button class="secondary" data-transfer-center>Shares &amp; history</button></div>
       ${scannedRecipient?'<p class="pairing-ready" role="status">Receiver QR scanned. Choose your files, review the code, then send.</p>':''}
       <section class="drop-picker" aria-label="Choose files to send">${search(true)}</section><p class="drop-copy-note">${icon('check')} Copies only. Original PC files stay unchanged.</p></section>`,
@@ -1284,11 +1301,8 @@ function renderOwner() {
   };
   app.className = 'owner';
   app.dataset.workspacePage=page;
-  const settings=document.querySelector('[data-shell-settings]');
-  settings.hidden=state.role==='viewer';
   document.querySelector('.shell-menu')?.removeAttribute('open');
-  const kickers={Home:'Personal workspace',Files:'Home PC / Explorer',Drop:'Share outside your workspace','My PC':'Device management'};
-  app.innerHTML = `${nav()}<div class="workspace${page==='Home'?'':' window glass'}">${page==='Home'?desktopHeading():`<header class="workspace-head"><div class="page-title"><p class="page-kicker">${kickers[page]}</p><h1>${titles[page]}</h1></div>
+  app.innerHTML = `${nav()}<div class="workspace${page==='Home'?'':' window'}">${page==='Home'?desktopHeading():`<header class="workspace-head"><div class="page-title"><h1>${titles[page]}</h1></div>
     ${state.role === 'viewer' ? '<span class="muted">Read-only access</span><button class="secondary" data-disconnect>Disconnect</button>' : '<button type="button" class="window-close" data-page="Home" aria-label="Close window and return to the desktop"><span aria-hidden="true">×</span></button>'}</header>`}
     <div class="workspace-content" id="workspace-content" tabindex="-1">${content[page]}</div></div>`;
   watchDesk();
@@ -1306,7 +1320,7 @@ function captureWorkspaceFocus(scope){
   if(active.id)return {id:active.id};
   const item=active.closest('.desk-item');
   if(item)return {item:item.dataset.item,index:[...item.querySelectorAll('button,a')].indexOf(active)};
-  for(const key of ['deskNew','deskTidy','deskUndo','deskMode','deskView','page','project','folder','preview','fileActions','selectDrop','approve','download','fileLayout','fileCategory','favorites','storage','devices','connection','passkeys','vault','audit','disconnect','liveFiles','recentPc','receiveAddress','requestDrop','transferCenter','dropReturns','moveSave','moveTarget','excludeFolder','includeFolder','liveFolder','pinFolder']){
+  for(const key of ['deskRecent','deskNew','deskTidy','deskUndo','deskMode','deskView','page','project','folder','preview','fileActions','selectDrop','approve','download','fileLayout','fileCategory','favorites','storage','devices','connection','passkeys','vault','audit','disconnect','liveFiles','recentPc','receiveAddress','requestDrop','transferCenter','dropReturns','moveSave','moveTarget','excludeFolder','includeFolder','liveFolder','pinFolder']){
     if(key in active.dataset)return {key,value:active.dataset[key]};
   }
   return null;
@@ -1329,7 +1343,7 @@ function renderFileList() {
     for(const button of app.querySelectorAll('[data-file-layout]'))button.setAttribute('aria-pressed',String(button.dataset.fileLayout===state.fileLayout));
     for(const button of app.querySelectorAll('[data-file-category]'))button.setAttribute('aria-pressed',String(button.dataset.fileCategory===state.category));
     const heading=app.querySelector('#library-heading');
-    if(heading)heading.textContent=state.folder?state.folder.split(' / ').pop():'Workspace files';
+    if(heading)heading.textContent=state.folder?state.folder.split(' / ').pop():'Copies';
     const live=app.querySelector('#live-here');
     if(live)live.innerHTML=liveHere();
   }
@@ -1380,8 +1394,8 @@ async function preview(file) {
   if (!await openDocument(file, { route: file.url, load: file.url ? null : () => api('files/' + file.id, {}, true), dropId: state.role === 'viewer' ? undefined : file.id })) return;
   lastOpened = file.id;
   storeValue('sessionStorage', 'pocketpc.lastOpened', lastOpened);
-  const continueBody=app.querySelector('#desktop-continue-body');
-  if(continueBody)continueBody.innerHTML=desktopContinue();
+  const recentList=app.querySelector('#desktop-recent-list');
+  if(recentList)recentList.innerHTML=recentRows();
 }
 
 function waiting() {
@@ -2072,6 +2086,12 @@ async function renderGuest() {
   }
 }
 
+function refreshNotes(){
+  const notes=app.querySelector('#desktop-notes');
+  if(!notes)return;
+  const markup=desktopNotes();
+  if(notes.innerHTML!==markup)notes.innerHTML=markup;
+}
 async function refreshActivity(snapshot) {
   if (state.role === "viewer") return;
   const credential = owner;
@@ -2082,6 +2102,7 @@ async function refreshActivity(snapshot) {
     message('A file arrived. Open Returns to review it.');
   }
   state.activity = next;
+  refreshNotes();
   const container = app.querySelector('#activity');
   if (container) {
     const focused=captureWorkspaceFocus(container);
@@ -2123,11 +2144,7 @@ async function refreshSync(snapshot, snapshotJobs) {
   if (newFolderButton) newFolderButton.hidden = !next.targetReady;
   updateSyncSummary();
   refreshSyncPanels();
-  const saves=app.querySelector('#desktop-saves');
-  if(saves){
-    const markup=desktopSaves();
-    if(saves.innerHTML!==markup)saves.innerHTML=markup;
-  }
+  refreshNotes();
   if(foldersChanged&&app.querySelector('.desk'))pendingFileRender=true;
   if (foldersChanged) {
     const navigation = app.querySelector('#folder-navigation');
@@ -2163,12 +2180,10 @@ async function onClick(event) {
   if (!button) return;
   const data = button.dataset;
   if (state.role === 'owner' && deskActions.some(key => key in data)) return onDeskClick(data,button);
-  if ('shellSearch' in data || 'shellSettings' in data) {
+  if ('shellSearch' in data) {
     if(!owner||!state.role||app.className!=='owner')return;
-    if('shellSettings' in data&&state.role!=='owner')return;
-    const destination='shellSearch' in data?'Files':'My PC';
-    app.querySelector('.dock [data-page="'+destination+'"]')?.click();
-    if(destination==='Files')app.querySelector('#search')?.focus({preventScroll:true});
+    app.querySelector('.dock [data-page="Files"]')?.click();
+    app.querySelector('#search')?.focus({preventScroll:true});
   } else if ('cancelEnrollment' in data) {
     const credential = pendingEnrollment;
     clearEnrollment();
