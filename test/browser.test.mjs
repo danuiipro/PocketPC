@@ -182,8 +182,8 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
       assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true,'shell overflow at '+width);
       assert.equal(await evaluate('Array.from(document.querySelectorAll(".dock button,.workspace-tools button:not([hidden])")).every(b=>{const r=b.getBoundingClientRect();return r.width>=44&&r.height>=44})'),true,'shell touch targets at '+width);
       assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).position'),'fixed','floating dock');
-      assert.equal(await evaluate("getComputedStyle(document.querySelector('.dock [data-page=Files]')).color"),'rgb(92, 92, 99)');
-      if(width>=760)assert.equal(await evaluate('document.querySelector(".dock").getBoundingClientRect().bottom<=document.querySelector(".topbar").getBoundingClientRect().bottom+1'),true,'wide navigation sits in the top bar and covers no content');
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.dock [data-page=Files]')).color"),'rgb(63, 71, 99)');
+      assert.equal(await evaluate('(()=>{const dock=document.querySelector(".dock").getBoundingClientRect();return dock.bottom<innerHeight&&parseFloat(getComputedStyle(document.querySelector(".workspace")).paddingBottom)>innerHeight-dock.top})()'),true,'floating dock leaves room to scroll content clear of it at '+width);
       if(process.env.PP_TEST_SCREENSHOTS&&width!==320){
         const shot=await call('Page.captureScreenshot',{format:'png'});
         await writeFile(join(process.env.PP_TEST_SCREENSHOTS,'stage29-2-empty-'+width+'.png'),Buffer.from(shot.data,'base64'));
@@ -533,7 +533,7 @@ test('Chromium: real workspace, mobile layout and batch upload/drop', { timeout:
       await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
       assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).backdropFilter'),'none','opaque surfaces on request');
       await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
-      assert.equal(await evaluate('getComputedStyle(document.body).backgroundColor'),'rgb(22, 22, 23)','dark mode');
+      assert.equal(await evaluate('getComputedStyle(document.body).backgroundColor'),'rgb(18, 20, 42)','dark mode');
       await call('Emulation.setEmulatedMedia',{features:[]});
       assert.equal((await fsp.readdir(pcRoot,{recursive:true})).sort().join(),diskBefore,'arranging never changes PC files');
       await evaluate('localStorage.removeItem("pocketpc.desk")');

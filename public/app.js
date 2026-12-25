@@ -678,7 +678,7 @@ function folderNavigation() {
     const cards=children.map(folder=>{
       const count=state.files.filter(file=>file.folder===folder||file.folder.startsWith(folder+' / ')).length;
       const label=folder.split(' / ').pop();
-      return `<button class="library-location-card" data-folder="${escape(folder)}" title="${escape(folder)}" aria-pressed="false">${folderArt()}<strong>${escape(label)}</strong><small>${copyCount(count)}</small></button>`;
+      return `<button class="library-location-card" data-folder="${escape(folder)}" title="${escape(folder)}" aria-pressed="false">${folderArt(folder)}<strong>${escape(label)}</strong><small>${copyCount(count)}</small></button>`;
     }).join('');
     return `<div class="folder-breadcrumb"><button class="text-btn" data-folder="">All files</button>${state.folder?'<span> / </span><strong>'+escape(state.folder)+'</strong>':''}${state.folder&&state.role==='owner'&&!rootFolders().includes(state.folder)?'<button class="text-btn pin-folder" data-pin-folder="'+escape(state.folder)+'">Add to desktop</button>':''}</div>
       ${state.folder?`<button class="library-up text-btn" data-folder="${escape(parent)}">${icon('back')} Up one level</button>`:''}
@@ -774,7 +774,10 @@ function refName(ref){
   return resolveRef(ref)?.name??'Item';
 }
 
-const folderArt=()=>'<span class="folder-art" aria-hidden="true"></span>';
+function folderArt(label){
+  const sheets=filesIn(label).slice(-3).map(file=>'<i class="type-'+escape(kind(file).toLowerCase())+'">'+escape(kind(file).slice(0,4))+'</i>').join('');
+  return '<span class="folder-art" data-tile="'+parseInt(deskHash(label).slice(-2),16)%4+'" aria-hidden="true"><span class="folder-back"></span><span class="folder-sheets">'+(sheets||'<i></i><i></i>')+'</span><span class="folder-front"></span></span>';
+}
 function gripButton(ref,name){
   return '<button type="button" class="desk-grip" data-grip="'+escape(ref)+'" aria-label="Arrange '+escape(name)+'. Arrow keys move it, Enter opens options." title="Arrange"><span aria-hidden="true">•••</span></button>';
 }
@@ -783,13 +786,13 @@ function deskIcon(ref,name,type,inner,extra=''){
 }
 function folderIcon(item){
   const count=filesIn(item.label).length;
-  return deskIcon(item.ref,item.name,'folder','<button class="desk-open desktop-location" data-project="'+escape(item.label)+'" title="'+escape(item.label)+'">'+folderArt()+'<strong>'+escape(item.name)+'</strong><small>'+copyCount(count)+'</small></button>');
+  return deskIcon(item.ref,item.name,'folder','<button class="desk-open desktop-location" data-project="'+escape(item.label)+'" title="'+escape(item.label)+'">'+folderArt(item.label)+'<strong>'+escape(item.name)+'</strong><small>'+copyCount(count)+'</small></button>');
 }
 function fileIcon(item){
   const file=item.file;
   return deskIcon(item.ref,file.name,'file','<button class="desk-open" data-preview="'+escape(file.id)+'" title="'+escape(file.name)+'"><span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(file).toLowerCase())+'">'+escape(kind(file))+'</span></span><strong>'+escape(file.name)+'</strong><small>'+(Number.isFinite(file.size)?size(file.size):'Shortcut')+'</small></button>');
 }
-const itemArt=item=>item.type==='folder'?folderArt():'<span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(item.file).toLowerCase())+'">'+escape(kind(item.file))+'</span></span>';
+const itemArt=item=>item.type==='folder'?folderArt(item.label):'<span class="file-sheet" aria-hidden="true"><span class="file-icon type-'+escape(kind(item.file).toLowerCase())+'">'+escape(kind(item.file))+'</span></span>';
 function modeSwitch(current,attribute,label){
   return '<div class="mode-switch" role="group" aria-label="'+escape(label)+'">'+[['free','Free'],['ordered','Ordered']].map(([mode,name])=>'<button type="button" '+attribute+'="'+mode+'" aria-pressed="'+(current===mode)+'">'+name+'</button>').join('')+'</div>';
 }
@@ -1298,10 +1301,12 @@ function renderOwner() {
       <section class="drop-picker" aria-label="Choose files to send">${search(true)}</section><p class="drop-copy-note">${icon('check')} Copies only. Original PC files stay unchanged.</p></section>`,
     'My PC': pcDashboard(),
   };
+  // Windows spring open only when the page changes, not on every background refresh.
+  const opening=app.className!=='owner'||app.dataset.workspacePage!==page;
   app.className = 'owner';
   app.dataset.workspacePage=page;
   document.querySelector('.shell-menu')?.removeAttribute('open');
-  app.innerHTML = `${nav()}<div class="workspace${page==='Home'?'':' window'}">${page==='Home'?desktopHeading():`<header class="workspace-head"><div class="page-title"><h1>${titles[page]}</h1></div>
+  app.innerHTML = `${nav()}<div class="workspace${page==='Home'?'':' window'}${opening?' opening':''}">${page==='Home'?desktopHeading():`<header class="workspace-head"><div class="page-title"><h1>${titles[page]}</h1></div>
     ${state.role === 'viewer' ? '<span class="muted">Read-only access</span><button class="secondary" data-disconnect>Disconnect</button>' : '<button type="button" class="window-close" data-page="Home" aria-label="Close window and return to the desktop"><span aria-hidden="true">×</span></button>'}</header>`}
     <div class="workspace-content" id="workspace-content" tabindex="-1">${content[page]}</div></div>`;
   watchDesk();
